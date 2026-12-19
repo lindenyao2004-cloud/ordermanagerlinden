@@ -1,538 +1,1013 @@
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>寰宇一家订单与售后管理系统</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
-</head>
-<body class="bg-slate-50 text-slate-800">
-<div id="app" class="min-h-screen">
-  <!-- 登录页 -->
-  <div v-if="!user" class="flex min-h-screen items-center justify-center p-4">
-    <div class="w-full max-w-md rounded-2xl bg-white p-8 shadow-lg border border-slate-100">
-      <h1 class="text-2xl font-bold text-slate-900 text-center">订单与售后管理系统</h1>
-      <p class="mt-2 text-center text-sm text-slate-500">根据账号角色自动进入客户版或管理版界面</p>
-      <form @submit.prevent="login" class="mt-6 space-y-4">
-        <div>
-          <label class="block text-sm font-medium text-slate-700 mb-1">账号</label>
-          <input v-model="loginForm.username" required class="w-full rounded-lg border px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="admin 或 demo" />
-        </div>
-        <div>
-          <label class="block text-sm font-medium text-slate-700 mb-1">密码</label>
-          <input v-model="loginForm.password" type="password" required class="w-full rounded-lg border px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="请输入密码" />
-        </div>
-        <div v-if="errorMsg" class="text-sm text-red-600 bg-red-50 p-2 rounded">{{ errorMsg }}</div>
-        <button class="w-full rounded-lg bg-indigo-600 py-2.5 text-white font-medium hover:bg-indigo-700 transition">登录</button>
-      </form>
-      <div class="mt-5 text-xs text-slate-400 text-center">
-        默认体验账号：客户 <code>demo / demo123</code> ｜ 管理员 <code>admin / admin123</code>
-      </div>
-    </div>
-  </div>
+import base64
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import shutil
+import uuid
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional
 
-  <!-- 主应用 -->
-  <div v-else class="flex min-h-screen">
-    <aside class="w-60 bg-slate-900 text-slate-200 flex flex-col">
-      <div class="p-5 border-b border-slate-800">
-        <div class="font-bold text-white text-lg">oneworld 管理台</div>
-        <div class="text-xs text-slate-400 mt-1">{{ user.display_name }} ({{ user.role === 'admin' ? '管理员' : user.role === 'subaccount' ? '子账户' : '主客户' }})</div>
-      </div>
-      <nav class="flex-1 p-3 space-y-1 text-sm">
-        <template v-if="user.role !== 'admin'">
-          <button @click="tab='dashboard'" :class="navCls('dashboard')">网站主页</button>
-          <button @click="tab='orders'" :class="navCls('orders')">订单管理</button>
-          <button @click="tab='aftersales'" :class="navCls('aftersales')">售后申请</button>
-          <button @click="tab='account'" :class="navCls('account')">账户与子账户</button>
-        </template>
-        <template v-else>
-          <button @click="tab='admin_orders'" :class="navCls('admin_orders')">全量订单管理</button>
-          <button @click="tab='admin_aftersales'" :class="navCls('admin_aftersales')">售后审核与退款</button>
-          <button @click="tab='admin_customers'" :class="navCls('admin_customers')">客户与系统设置</button>
-          <button @click="tab='admin_announcements'" :class="navCls('admin_announcements')">公告管理</button>
-          <button @click="tab='admin_alerts'" :class="navCls('admin_alerts')">安全告警中心</button>
-        </template>
-      </nav>
-      <div class="p-4 border-t border-slate-800">
-        <button @click="logout" class="w-full rounded bg-slate-800 hover:bg-slate-700 py-2 text-sm">退出登录</button>
-      </div>
-    </aside>
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    create_engine,
+    func,
+)
+from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
-    <main class="flex-1 p-6 overflow-y-auto">
-      <div v-if="notice" class="mb-4 rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-2 text-emerald-700 text-sm flex justify-between">
-        <span>{{ notice }}</span><button @click="notice=''">×</button>
-      </div>
-      <div v-if="errorMsg" class="mb-4 rounded-lg bg-red-50 border border-red-200 px-4 py-2 text-red-700 text-sm flex justify-between">
-        <span>{{ errorMsg }}</span><button @click="errorMsg=''">×</button>
-      </div>
+# ==================== 基础配置与路径适配 ====================
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+STATIC_INDEX = os.path.join(BASE_DIR, "static", "index.html")
+IS_VERCEL = bool(os.environ.get("VERCEL"))
+SECRET_KEY = os.environ.get("SECRET_KEY", "oneworld-vercel-secret-key-change-me")
 
-      <!-- 客户：网站主页 -->
-      <section v-if="tab==='dashboard'" class="space-y-6">
-        <h2 class="text-xl font-bold">网站主页</h2>
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
-          <div class="bg-white p-5 rounded-xl shadow-sm border"><div class="text-sm text-slate-500">近一周订单量</div><div class="text-3xl font-bold mt-2">{{ dashboard.orders_7d }}</div></div>
-          <div class="bg-white p-5 rounded-xl shadow-sm border"><div class="text-sm text-slate-500">近一月订单量</div><div class="text-3xl font-bold mt-2">{{ dashboard.orders_30d }}</div></div>
-          <div class="bg-white p-5 rounded-xl shadow-sm border"><div class="text-sm text-slate-500">当前客户等级</div><div class="text-2xl font-bold mt-2 text-indigo-600">{{ dashboard.tier_level }}</div></div>
-          <div class="bg-white p-5 rounded-xl shadow-sm border"><div class="text-sm text-slate-500">当前储蓄金额</div><div class="text-3xl font-bold mt-2 text-emerald-600">¥{{ dashboard.balance }}</div></div>
-        </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div class="bg-white p-5 rounded-xl shadow-sm border">
-            <h3 class="font-semibold mb-3">待完成事项（待完善 {{ dashboard.incomplete_count }} / 上限 {{ dashboard.max_incomplete_orders }}）</h3>
-            <div v-if="!dashboard.pending_items.length" class="text-sm text-slate-400">暂无待完成事项</div>
-            <ul v-else class="space-y-2 text-sm">
-              <li v-for="(item, idx) in dashboard.pending_items" :key="idx" class="p-3 rounded-lg bg-amber-50 border border-amber-100">
-                <div class="font-medium text-amber-800">[{{ item.type }}] {{ item.ref_no }} - {{ item.title }}</div>
-                <div class="text-amber-700 text-xs mt-1">{{ item.desc }}</div>
-              </li>
-            </ul>
-          </div>
-          <div class="bg-white p-5 rounded-xl shadow-sm border">
-            <h3 class="font-semibold mb-3">近期售后进度</h3>
-            <div v-if="!dashboard.recent_tickets.length" class="text-sm text-slate-400">暂无售后记录</div>
-            <ul v-else class="space-y-2 text-sm">
-              <li v-for="t in dashboard.recent_tickets" :key="t.id" class="p-3 rounded-lg bg-slate-50 border flex justify-between items-center">
-                <div><div class="font-medium">{{ t.ticket_no }} (订单#{{ t.order_id }})</div><div class="text-xs text-slate-500">退款金额：¥{{ t.refund_amount }}</div></div>
-                <span class="px-2 py-1 rounded text-xs bg-indigo-100 text-indigo-700">{{ t.status }}</span>
-              </li>
-            </ul>
-          </div>
-        </div>
-      </section>
+if IS_VERCEL:
+    DB_URL = "sqlite:////tmp/app.db"
+    UPLOAD_DIR = "/tmp/uploads"
+else:
+    DB_URL = f"sqlite:///{os.path.join(BASE_DIR, 'app.db')}"
+    UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
 
-      <!-- 客户：订单管理 -->
-      <section v-if="tab==='orders'" class="space-y-6">
-        <div class="flex justify-between items-center">
-          <h2 class="text-xl font-bold">订单管理</h2>
-          <button @click="showOrderForm = !showOrderForm" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-indigo-700">
-            {{ showOrderForm ? '收起表单' : '+ 新建订单' }}
-          </button>
-        </div>
+os.makedirs(UPLOAD_DIR, exist_ok=True)
 
-        <form v-if="showOrderForm" @submit.prevent="submitOrder(false)" class="bg-white p-5 rounded-xl shadow-sm border space-y-4">
-          <div class="text-sm text-slate-500">只需填写 First Name、Last Name 和类别即可快捷提交（进入「待完善信息」状态）。</div>
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <input v-model="orderForm.first_name" required placeholder="First Name *" class="border rounded-lg px-3 py-2 text-sm" />
-            <input v-model="orderForm.last_name" required placeholder="Last Name *" class="border rounded-lg px-3 py-2 text-sm" />
-            <select v-model="orderForm.category" required class="border rounded-lg px-3 py-2 text-sm">
-              <option value="蓝宝石">蓝宝石 (Sapphire)</option>
-              <option value="绿宝石">绿宝石 (Emerald)</option>
-            </select>
-            <input v-model="orderForm.departure_date" type="date" class="border rounded-lg px-3 py-2 text-sm" />
-            <input v-model="orderForm.departure_location" placeholder="起飞地点 (如 PEK/SHA)" class="border rounded-lg px-3 py-2 text-sm" />
-            <input v-model="orderForm.arrival_location" placeholder="降落地点 (如 LHR/HKG)" class="border rounded-lg px-3 py-2 text-sm" />
-            <select v-model="orderForm.airline" class="border rounded-lg px-3 py-2 text-sm md:col-span-2">
-              <option value="">选择寰宇一家航空公司（可选）</option>
-              <option v-for="a in meta.airlines" :key="a" :value="a">{{ a }}</option>
-            </select>
-            <input type="file" @change="e => orderForm.file = e.target.files[0]" accept="image/*" class="text-sm" />
-          </div>
-          <div class="flex gap-2">
-            <button type="submit" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm">提交订单</button>
-            <button type="button" @click="submitOrder(true)" class="bg-slate-200 text-slate-700 px-4 py-2 rounded-lg text-sm">存为填写中草稿</button>
-          </div>
-        </form>
+engine = create_engine(DB_URL, connect_args={"check_same_thread": False})
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+Base = declarative_base()
 
-        <div class="bg-white p-4 rounded-xl shadow-sm border flex flex-wrap gap-3">
-          <input v-model="orderFilter.keyword" placeholder="搜索单号/姓名/地点" class="border rounded-lg px-3 py-1.5 text-sm" />
-          <select v-model="orderFilter.status" class="border rounded-lg px-3 py-1.5 text-sm">
-            <option value="">全部状态</option>
-            <option v-for="s in meta.order_statuses" :key="s" :value="s">{{ s }}</option>
-          </select>
-          <select v-model="orderFilter.airline" class="border rounded-lg px-3 py-1.5 text-sm">
-            <option value="">全部航司</option>
-            <option v-for="a in meta.airlines" :key="a" :value="a">{{ a }}</option>
-          </select>
-          <button @click="loadOrders" class="bg-slate-800 text-white px-4 py-1.5 rounded-lg text-sm">筛选</button>
-        </div>
+ONEWORLD_AIRLINES = [
+    "Alaska Airlines (AS)",
+    "American Airlines (AA)",
+    "British Airways (BA)",
+    "Cathay Pacific (CX)",
+    "Fiji Airways (FJ)",
+    "Finnair (AY)",
+    "Iberia (IB)",
+    "Japan Airlines (JL)",
+    "Malaysia Airlines (MH)",
+    "Oman Air (WY)",
+    "Qantas (QF)",
+    "Qatar Airways (QR)",
+    "Royal Air Maroc (AT)",
+    "Royal Jordanian (RJ)",
+    "SriLankan Airlines (UL)",
+]
 
-        <div class="bg-white rounded-xl shadow-sm border overflow-x-auto">
-          <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 border-b text-slate-600">
-              <tr>
-                <th class="p-3">订单号</th><th class="p-3">姓名</th><th class="p-3">类别</th>
-                <th class="p-3">航司</th><th class="p-3">行程</th><th class="p-3">日期</th>
-                <th class="p-3">状态</th><th class="p-3">附件</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="o in orders" :key="o.id" class="border-b hover:bg-slate-50">
-                <td class="p-3 font-mono text-xs">{{ o.order_no }}</td>
-                <td class="p-3">{{ o.first_name }} {{ o.last_name }}</td>
-                <td class="p-3">{{ o.category }}</td>
-                <td class="p-3">{{ o.airline || '-' }}</td>
-                <td class="p-3">{{ o.departure_location || '-' }} → {{ o.arrival_location || '-' }}</td>
-                <td class="p-3">{{ o.departure_date || '-' }}</td>
-                <td class="p-3"><span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 text-xs">{{ o.status }}</span></td>
-                <td class="p-3"><a v-if="o.attachment_path" :href="o.attachment_path" target="_blank" class="text-indigo-600 underline text-xs">查看</a><span v-else>-</span></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
+ORDER_STATUSES = ["填写中", "待完善信息", "等待出行", "已出行", "售后中", "售后完成"]
 
-      <!-- 客户：售后申请 -->
-      <section v-if="tab==='aftersales'" class="space-y-6">
-        <h2 class="text-xl font-bold">售后申请与进度</h2>
-        <form @submit.prevent="submitAfterSales" class="bg-white p-5 rounded-xl shadow-sm border space-y-4 max-w-2xl">
-          <div>
-            <label class="block text-sm mb-1">选择订单</label>
-            <select v-model="asForm.order_id" required class="w-full border rounded-lg px-3 py-2 text-sm">
-              <option value="">请选择需要售后的订单</option>
-              <option v-for="o in orders" :key="o.id" :value="o.id">{{ o.order_no }} - {{ o.first_name }} {{ o.last_name }} ({{ o.status }})</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-sm mb-1">售后原因</label>
-            <textarea v-model="asForm.reason" required rows="3" class="w-full border rounded-lg px-3 py-2 text-sm" placeholder="请详细描述售后原因"></textarea>
-          </div>
-          <div>
-            <label class="block text-sm mb-1">上传售后凭证（图片/视频，可多选）</label>
-            <input type="file" multiple @change="e => asForm.files = Array.from(e.target.files)" class="text-sm" />
-          </div>
-          <button class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm">提交售后申请</button>
-        </form>
 
-        <div class="bg-white rounded-xl shadow-sm border overflow-x-auto">
-          <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 border-b"><tr><th class="p-3">售后单号</th><th class="p-3">关联订单ID</th><th class="p-3">原因</th><th class="p-3">状态</th><th class="p-3">退回储蓄</th><th class="p-3">管理员备注</th></tr></thead>
-            <tbody>
-              <tr v-for="t in tickets" :key="t.id" class="border-b">
-                <td class="p-3 font-mono text-xs">{{ t.ticket_no }}</td>
-                <td class="p-3">#{{ t.order_id }}</td>
-                <td class="p-3">{{ t.reason }}</td>
-                <td class="p-3">{{ t.status }}</td>
-                <td class="p-3 text-emerald-600 font-medium">¥{{ t.refund_amount }}</td>
-                <td class="p-3 text-slate-500">{{ t.admin_note || '-' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
+# ==================== 密码与无状态签名令牌工具 ====================
+def hash_password(password: str, salt: Optional[str] = None) -> str:
+    salt = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100000).hex()
+    return f"{salt}${digest}"
 
-      <!-- 客户：账户与子账户 -->
-      <section v-if="tab==='account'" class="space-y-6">
-        <h2 class="text-xl font-bold">账户管理</h2>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <form @submit.prevent="changePassword" class="bg-white p-5 rounded-xl shadow-sm border space-y-3">
-            <h3 class="font-semibold">修改当前账号密码</h3>
-            <input v-model="pwdForm.old_password" type="password" required placeholder="原密码" class="w-full border rounded-lg px-3 py-2 text-sm" />
-            <input v-model="pwdForm.new_password" type="password" required placeholder="新密码（至少4位）" class="w-full border rounded-lg px-3 py-2 text-sm" />
-            <button class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm">保存新密码</button>
-          </form>
 
-          <div v-if="user.role==='customer'" class="bg-white p-5 rounded-xl shadow-sm border space-y-3">
-            <h3 class="font-semibold">创建子账户</h3>
-            <form @submit.prevent="createSub" class="space-y-2">
-              <input v-model="subForm.username" required placeholder="子账户登录名" class="w-full border rounded-lg px-3 py-2 text-sm" />
-              <input v-model="subForm.display_name" placeholder="显示名称" class="w-full border rounded-lg px-3 py-2 text-sm" />
-              <input v-model="subForm.password" type="password" required placeholder="初始密码" class="w-full border rounded-lg px-3 py-2 text-sm" />
-              <button class="bg-slate-800 text-white px-4 py-2 rounded-lg text-sm">添加子账户</button>
-            </form>
-            <div class="pt-3 border-t space-y-1 text-sm">
-              <div v-for="s in subaccounts" :key="s.id" class="flex justify-between items-center py-1">
-                <span>{{ s.username }} ({{ s.display_name }})</span>
-                <span class="text-xs" :class="s.is_active ? 'text-emerald-600' : 'text-red-500'">{{ s.is_active ? '正常' : '停用' }}</span>
-              </div>
-            </div>
-          </div>
-        </div>
+def verify_password(password: str, stored_hash: str) -> bool:
+    try:
+        salt, _ = stored_hash.split("$", 1)
+        return secrets.compare_digest(hash_password(password, salt), stored_hash)
+    except ValueError:
+        return False
 
-        <div class="bg-white p-5 rounded-xl shadow-sm border">
-          <h3 class="font-semibold mb-3">账户与子账户操作日志</h3>
-          <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 border-b"><tr><th class="p-2">时间</th><th class="p-2">操作人</th><th class="p-2">动作</th><th class="p-2">详情</th></tr></thead>
-            <tbody>
-              <tr v-for="l in auditLogs" :key="l.id" class="border-b">
-                <td class="p-2 text-xs text-slate-500">{{ l.created_at.slice(0,19).replace('T',' ') }}</td>
-                <td class="p-2 font-medium">{{ l.operator_username }}</td>
-                <td class="p-2">{{ l.action }}</td>
-                <td class="p-2">{{ l.detail }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
 
-      <!-- 管理员：全量订单 -->
-      <section v-if="tab==='admin_orders'" class="space-y-4">
-        <h2 class="text-xl font-bold">全量订单管理</h2>
-        <div class="bg-white rounded-xl shadow-sm border overflow-x-auto">
-          <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 border-b"><tr><th class="p-3">订单号</th><th class="p-3">归属客户ID</th><th class="p-3">姓名</th><th class="p-3">类别</th><th class="p-3">当前状态</th><th class="p-3">修改状态</th></tr></thead>
-            <tbody>
-              <tr v-for="o in orders" :key="o.id" class="border-b">
-                <td class="p-3 font-mono text-xs">{{ o.order_no }}</td>
-                <td class="p-3">#{{ o.account_id }}</td>
-                <td class="p-3">{{ o.first_name }} {{ o.last_name }}</td>
-                <td class="p-3">{{ o.category }}</td>
-                <td class="p-3">{{ o.status }}</td>
-                <td class="p-3">
-                  <select :value="o.status" @change="e => adminChangeOrderStatus(o.id, e.target.value)" class="border rounded px-2 py-1 text-xs">
-                    <option v-for="s in meta.order_statuses" :key="s" :value="s">{{ s }}</option>
-                  </select>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
+def create_signed_token(user_id: int) -> str:
+    exp = int((datetime.utcnow() + timedelta(days=7)).timestamp())
+    payload = f"{user_id}:{exp}".encode("utf-8")
+    sig = hmac.new(SECRET_KEY.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+    raw = f"{user_id}:{exp}:{sig}".encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("utf-8")
 
-      <!-- 管理员：售后审核 -->
-      <section v-if="tab==='admin_aftersales'" class="space-y-4">
-        <h2 class="text-xl font-bold">售后审核与退款入账</h2>
-        <div class="space-y-3">
-          <div v-for="t in tickets" :key="t.id" class="bg-white p-4 rounded-xl shadow-sm border flex flex-wrap justify-between items-center gap-4">
-            <div class="text-sm">
-              <div class="font-semibold">{{ t.ticket_no }} ｜ 关联订单#{{ t.order_id }} ｜ 客户#{{ t.account_id }}</div>
-              <div class="text-slate-600 mt-1">原因：{{ t.reason }}</div>
-              <div class="text-xs text-slate-400 mt-1">状态：{{ t.status }} ｜ 已退：¥{{ t.refund_amount }}</div>
-            </div>
-            <div v-if="t.status==='待审核'" class="flex items-center gap-2">
-              <input v-model.number="t._refund" type="number" step="0.01" placeholder="退回储蓄金额" class="w-32 border rounded px-2 py-1 text-sm" />
-              <input v-model="t._note" placeholder="审核备注" class="w-40 border rounded px-2 py-1 text-sm" />
-              <button @click="reviewTicket(t, '已通过')" class="bg-emerald-600 text-white px-3 py-1 rounded text-sm">通过并退款</button>
-              <button @click="reviewTicket(t, '已驳回')" class="bg-red-600 text-white px-3 py-1 rounded text-sm">驳回</button>
-            </div>
-          </div>
-        </div>
-      </section>
 
-      <!-- 管理员：客户与系统设置 -->
-      <section v-if="tab==='admin_customers'" class="space-y-6">
-        <h2 class="text-xl font-bold">客户与系统配置</h2>
-        <div class="bg-white p-5 rounded-xl shadow-sm border flex items-center gap-3">
-          <label class="text-sm font-medium">单个客户最大允许「待完善信息」订单数：</label>
-          <input v-model.number="configMaxIncomplete" type="number" min="1" class="w-24 border rounded px-2 py-1 text-sm" />
-          <button @click="saveConfig" class="bg-indigo-600 text-white px-4 py-1.5 rounded text-sm">保存上限</button>
-        </div>
-        <div class="bg-white rounded-xl shadow-sm border overflow-x-auto">
-          <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 border-b"><tr><th class="p-3">ID</th><th class="p-3">用户名</th><th class="p-3">名称</th><th class="p-3">等级</th><th class="p-3">储蓄余额</th></tr></thead>
-            <tbody>
-              <tr v-for="c in adminCustomers" :key="c.id" class="border-b">
-                <td class="p-3">#{{ c.id }}</td><td class="p-3">{{ c.username }}</td><td class="p-3">{{ c.display_name }}</td>
-                <td class="p-3">{{ c.tier_level }}</td><td class="p-3 text-emerald-600 font-semibold">¥{{ c.balance }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
+def parse_signed_token(token: str) -> Optional[int]:
+    try:
+        decoded = base64.urlsafe_b64decode(token.encode("utf-8")).decode("utf-8")
+        user_id_str, exp_str, sig = decoded.split(":", 2)
+        payload = f"{user_id_str}:{exp_str}".encode("utf-8")
+        expected_sig = hmac.new(SECRET_KEY.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected_sig):
+            return None
+        if int(exp_str) < int(datetime.utcnow().timestamp()):
+            return None
+        return int(user_id_str)
+    except Exception:
+        return None
 
-      <!-- 管理员：公告管理 -->
-      <section v-if="tab==='admin_announcements'" class="space-y-6">
-        <h2 class="text-xl font-bold">强制公告管理</h2>
-        <form @submit.prevent="publishAnnouncement" class="bg-white p-5 rounded-xl shadow-sm border space-y-3 max-w-xl">
-          <input v-model="annForm.title" required placeholder="公告标题" class="w-full border rounded-lg px-3 py-2 text-sm" />
-          <textarea v-model="annForm.content" required rows="3" placeholder="公告内容（客户登录后必须点击确认）" class="w-full border rounded-lg px-3 py-2 text-sm"></textarea>
-          <button class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm">发布强制公告</button>
-        </form>
-        <div class="space-y-2">
-          <div v-for="a in adminAnnouncements" :key="a.id" class="bg-white p-4 rounded-xl border text-sm">
-            <div class="font-semibold">{{ a.title }}</div>
-            <div class="text-slate-600 mt-1">{{ a.content }}</div>
-          </div>
-        </div>
-      </section>
 
-      <!-- 管理员：安全告警 -->
-      <section v-if="tab==='admin_alerts'" class="space-y-4">
-        <h2 class="text-xl font-bold text-red-700">越权访问安全告警中心</h2>
-        <div v-if="!adminAlerts.length" class="bg-white p-6 rounded-xl border text-sm text-slate-400">暂无越权告警记录</div>
-        <div v-else class="space-y-2">
-          <div v-for="al in adminAlerts" :key="al.id" class="bg-red-50 border border-red-200 p-4 rounded-xl text-sm">
-            <div class="font-semibold text-red-800">账号：{{ al.username }} ｜ 目标：{{ al.target_resource }}</div>
-            <div class="text-red-700 mt-1">{{ al.detail }}</div>
-            <div class="text-xs text-red-500 mt-1">{{ al.created_at.slice(0,19).replace('T',' ') }}</div>
-          </div>
-        </div>
-      </section>
-    </main>
-  </div>
+def to_json(data: Optional[dict]) -> str:
+    return json.dumps(data or {}, ensure_ascii=False)
 
-  <!-- 客户登录强制公告弹窗 -->
-  <div v-if="pendingAnnouncements.length" class="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50">
-    <div class="bg-white max-w-lg w-full rounded-2xl p-6 shadow-2xl space-y-4">
-      <div class="text-lg font-bold text-slate-900">重要公告：{{ pendingAnnouncements[0].title }}</div>
-      <div class="text-sm text-slate-600 whitespace-pre-wrap leading-relaxed">{{ pendingAnnouncements[0].content }}</div>
-      <button @click="ackAnnouncement(pendingAnnouncements[0].id)" class="w-full bg-indigo-600 text-white py-2.5 rounded-lg font-medium hover:bg-indigo-700">
-        我已阅读并确认
-      </button>
-    </div>
-  </div>
-</div>
 
-<script>
-const { createApp } = Vue;
-createApp({
-  data() {
+def from_json(raw: Optional[str]) -> dict:
+    if not raw:
+        return {}
+    try:
+        return json.loads(raw)
+    except Exception:
+        return {}
+
+
+# ==================== 数据库模型（均预留 extra_data JSON 扩展字段） ====================
+class User(Base):
+    __tablename__ = "users"
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String(64), unique=True, nullable=False, index=True)
+    password_hash = Column(String(256), nullable=False)
+    role = Column(String(20), nullable=False, default="customer")  # admin / customer / subaccount
+    parent_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    display_name = Column(String(100), default="")
+    tier_level = Column(String(50), default="标准会员")
+    balance = Column(Float, default=0.0)
+    is_active = Column(Boolean, default=True)
+    extra_data = Column(Text, default="{}")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class SystemConfig(Base):
+    __tablename__ = "system_configs"
+    key = Column(String(64), primary_key=True)
+    value = Column(String(256), nullable=False)
+    description = Column(String(256), default="")
+
+
+class Order(Base):
+    __tablename__ = "orders"
+    id = Column(Integer, primary_key=True, index=True)
+    order_no = Column(String(64), unique=True, nullable=False, index=True)
+    account_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    created_by_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    first_name = Column(String(80), nullable=False)
+    last_name = Column(String(80), nullable=False)
+    category = Column(String(20), nullable=False)  # 蓝宝石 / 绿宝石
+    departure_date = Column(String(32), default="")
+    departure_location = Column(String(100), default="")
+    arrival_location = Column(String(100), default="")
+    airline = Column(String(100), default="")
+    attachment_path = Column(String(256), default="")
+    status = Column(String(32), nullable=False, default="待完善信息")
+    extra_data = Column(Text, default="{}")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class AfterSalesTicket(Base):
+    __tablename__ = "after_sales_tickets"
+    id = Column(Integer, primary_key=True, index=True)
+    ticket_no = Column(String(64), unique=True, nullable=False)
+    order_id = Column(Integer, ForeignKey("orders.id"), nullable=False, index=True)
+    account_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    created_by_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    reason = Column(Text, nullable=False)
+    attachment_paths = Column(Text, default="[]")
+    status = Column(String(32), default="待审核")  # 待审核 / 已通过 / 已驳回
+    refund_amount = Column(Float, default=0.0)
+    admin_note = Column(Text, default="")
+    extra_data = Column(Text, default="{}")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class BalanceLog(Base):
+    __tablename__ = "balance_logs"
+    id = Column(Integer, primary_key=True, index=True)
+    account_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    change_amount = Column(Float, nullable=False)
+    balance_after = Column(Float, nullable=False)
+    reason = Column(String(256), default="")
+    ref_ticket_id = Column(Integer, nullable=True)
+    extra_data = Column(Text, default="{}")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+    id = Column(Integer, primary_key=True, index=True)
+    account_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    operator_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    operator_username = Column(String(64), default="")
+    action = Column(String(100), nullable=False)
+    detail = Column(Text, default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Announcement(Base):
+    __tablename__ = "announcements"
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(150), nullable=False)
+    content = Column(Text, nullable=False)
+    is_active = Column(Boolean, default=True)
+    is_mandatory = Column(Boolean, default=True)
+    extra_data = Column(Text, default="{}")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class AnnouncementAck(Base):
+    __tablename__ = "announcement_acks"
+    id = Column(Integer, primary_key=True, index=True)
+    announcement_id = Column(Integer, ForeignKey("announcements.id"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    acknowledged_at = Column(DateTime, default=datetime.utcnow)
+
+
+class SecurityAlert(Base):
+    __tablename__ = "security_alerts"
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    username = Column(String(64), default="")
+    target_resource = Column(String(256), nullable=False)
+    detail = Column(Text, default="")
+    is_read = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+Base.metadata.create_all(bind=engine)
+
+
+# ==================== 初始化默认数据 ====================
+def init_seed_data():
+    db = SessionLocal()
+    try:
+        if not db.query(SystemConfig).filter_by(key="max_incomplete_orders").first():
+            db.add(SystemConfig(key="max_incomplete_orders", value="3", description="单个客户最多允许处于【待完善信息】状态的订单数量"))
+        if not db.query(User).filter_by(username="admin").first():
+            db.add(User(username="admin", password_hash=hash_password("admin123"), role="admin", display_name="系统管理员"))
+        if not db.query(User).filter_by(username="demo").first():
+            db.add(
+                User(
+                    username="demo",
+                    password_hash=hash_password("demo123"),
+                    role="customer",
+                    display_name="演示主客户",
+                    tier_level="黄金会员",
+                    balance=1500.0,
+                )
+            )
+        if not db.query(Announcement).first():
+            db.add(
+                Announcement(
+                    title="欢迎使用寰宇一家订单与售后管理系统",
+                    content="请确保提交的姓名与证件完全一致。待完善信息的订单达到上限后将无法提交新订单，请及时补全信息。",
+                    is_active=True,
+                    is_mandatory=True,
+                )
+            )
+        db.commit()
+    finally:
+        db.close()
+
+
+init_seed_data()
+
+
+# ==================== 依赖注入与权限辅助 ====================
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def get_account_id(user: User) -> int:
+    return user.parent_id if user.role == "subaccount" and user.parent_id else user.id
+
+
+def log_audit(db: Session, user: User, action: str, detail: str):
+    db.add(
+        AuditLog(
+            account_id=get_account_id(user),
+            operator_id=user.id,
+            operator_username=user.username,
+            action=action,
+            detail=detail,
+        )
+    )
+    db.commit()
+
+
+def record_security_alert(db: Session, user: Optional[User], resource: str, detail: str):
+    db.add(
+        SecurityAlert(
+            user_id=user.id if user else None,
+            username=user.username if user else "anonymous",
+            target_resource=resource,
+            detail=detail,
+            is_read=False,
+        )
+    )
+    db.commit()
+
+
+def get_current_user(authorization: Optional[str] = Header(default=None), db: Session = Depends(get_db)) -> User:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="未登录或登录已过期")
+    token = authorization.split(" ", 1)[1].strip()
+    user_id = parse_signed_token(token)
+    if user_id is None:
+        raise HTTPException(status_code=401, detail="无效的登录令牌")
+    user = db.query(User).filter_by(id=user_id).first()
+    if not user or not user.is_active:
+        raise HTTPException(status_code=403, detail="账户不存在或已被停用")
+    return user
+
+
+def require_admin(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> User:
+    if user.role != "admin":
+        record_security_alert(db, user, "管理员接口", f"非管理员账号 [{user.username}] 尝试越权调用管理接口")
+        raise HTTPException(status_code=403, detail="权限不足：越权访问已记录并上报管理员")
+    return user
+
+
+def get_max_incomplete(db: Session) -> int:
+    cfg = db.query(SystemConfig).filter_by(key="max_incomplete_orders").first()
+    return int(cfg.value) if cfg and cfg.value.isdigit() else 3
+
+
+def save_upload_file(upload: UploadFile) -> str:
+    ext = os.path.splitext(upload.filename or "")[1].lower()
+    filename = f"{uuid.uuid4().hex}{ext}"
+    path = os.path.join(UPLOAD_DIR, filename)
+    with open(path, "wb") as f:
+        shutil.copyfileobj(upload.file, f)
+    return f"/uploads/{filename}"
+
+
+# ==================== FastAPI 实例与静态托管 ====================
+app = FastAPI(title="寰宇一家客户订单与售后管理系统", version="1.0.0")
+if os.path.isdir(UPLOAD_DIR):
+    app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
+
+
+# ==================== 请求 Schema ====================
+class LoginReq(BaseModel):
+    username: str
+    password: str
+
+
+class PasswordChangeReq(BaseModel):
+    old_password: str
+    new_password: str = Field(..., min_length=4)
+
+
+class SubAccountCreateReq(BaseModel):
+    username: str
+    password: str
+    display_name: Optional[str] = ""
+
+
+class OrderUpdateReq(BaseModel):
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    category: Optional[str] = None
+    departure_date: Optional[str] = None
+    departure_location: Optional[str] = None
+    arrival_location: Optional[str] = None
+    airline: Optional[str] = None
+    status: Optional[str] = None
+    extra_data: Optional[Dict[str, Any]] = None
+
+
+class AfterSalesReviewReq(BaseModel):
+    status: str  # 已通过 / 已驳回
+    refund_amount: float = 0.0
+    admin_note: str = ""
+
+
+class AnnouncementCreateReq(BaseModel):
+    title: str
+    content: str
+    is_active: bool = True
+    is_mandatory: bool = True
+
+
+class ConfigUpdateReq(BaseModel):
+    max_incomplete_orders: int = Field(..., ge=1, le=100)
+
+
+class AdminCustomerCreateReq(BaseModel):
+    username: str
+    password: str = Field(..., min_length=4)
+    display_name: str = ""
+    tier_level: str = "标准会员"
+    balance: float = 0.0
+    is_active: bool = True
+    extra_data: Optional[Dict[str, Any]] = None
+
+
+class AdminCustomerUpdateReq(BaseModel):
+    display_name: Optional[str] = None
+    tier_level: Optional[str] = None
+    balance: Optional[float] = None
+    is_active: Optional[bool] = None
+    new_password: Optional[str] = None
+    extra_data: Optional[Dict[str, Any]] = None
+
+
+# ==================== 路由：首页与元数据 ====================
+@app.get("/")
+def serve_index():
+    if not os.path.exists(STATIC_INDEX):
+        raise HTTPException(status_code=404, detail=f"前端页面未找到: {STATIC_INDEX}")
+    return FileResponse(STATIC_INDEX)
+
+
+@app.get("/api/meta")
+def get_meta(db: Session = Depends(get_db)):
     return {
-      token: localStorage.getItem('ow_token') || '',
-      user: null,
-      tab: 'dashboard',
-      meta: { airlines: [], order_statuses: [], max_incomplete_orders: 3 },
-      errorMsg: '', notice: '',
-      loginForm: { username: '', password: '' },
-      dashboard: { orders_7d: 0, orders_30d: 0, incomplete_count: 0, max_incomplete_orders: 3, tier_level: '', balance: 0, pending_items: [], recent_tickets: [] },
-      orders: [], showOrderForm: false,
-      orderForm: { first_name: '', last_name: '', category: '蓝宝石', departure_date: '', departure_location: '', arrival_location: '', airline: '', file: null },
-      orderFilter: { keyword: '', status: '', airline: '' },
-      tickets: [],
-      asForm: { order_id: '', reason: '', files: [] },
-      pwdForm: { old_password: '', new_password: '' },
-      subForm: { username: '', display_name: '', password: '' },
-      subaccounts: [], auditLogs: [],
-      pendingAnnouncements: [],
-      adminCustomers: [], adminAnnouncements: [], adminAlerts: [],
-      configMaxIncomplete: 3,
-      annForm: { title: '', content: '' }
-    };
-  },
-  async mounted() {
-    await this.loadMeta();
-    if (this.token) await this.bootstrap();
-  },
-  methods: {
-    navCls(t) {
-      return `w-full text-left px-3 py-2 rounded-lg transition ${this.tab===t ? 'bg-indigo-600 text-white' : 'hover:bg-slate-800'}`;
-    },
-    async api(path, options = {}) {
-      const headers = options.headers || {};
-      if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
-      const res = await fetch(path, { ...options, headers });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || '请求失败');
-      return data;
-    },
-    async loadMeta() {
-      this.meta = await this.api('/api/meta');
-      this.configMaxIncomplete = this.meta.max_incomplete_orders;
-    },
-    async login() {
-      this.errorMsg = '';
-      try {
-        const res = await this.api('/api/auth/login', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(this.loginForm)
-        });
-        this.token = res.token;
-        localStorage.setItem('ow_token', this.token);
-        await this.bootstrap();
-      } catch (e) { this.errorMsg = e.message; }
-    },
-    async logout() {
-      await this.api('/api/auth/logout', { method: 'POST' }).catch(() => {});
-      localStorage.removeItem('ow_token');
-      this.token = ''; this.user = null;
-    },
-    async bootstrap() {
-      try {
-        this.user = await this.api('/api/auth/me');
-        if (this.user.role === 'admin') {
-          this.tab = 'admin_orders';
-          await Promise.all([this.loadOrders(), this.loadTickets(), this.loadAdminData()]);
-        } else {
-          this.tab = 'dashboard';
-          await Promise.all([this.loadDashboard(), this.loadOrders(), this.loadTickets(), this.loadAccountData(), this.loadPendingAnnouncements()]);
-        }
-      } catch (e) {
-        this.logout();
-      }
-    },
-    async loadDashboard() { this.dashboard = await this.api('/api/customer/dashboard'); },
-    async loadOrders() {
-      const qs = new URLSearchParams();
-      if (this.orderFilter.keyword) qs.set('keyword', this.orderFilter.keyword);
-      if (this.orderFilter.status) qs.set('status', this.orderFilter.status);
-      if (this.orderFilter.airline) qs.set('airline', this.orderFilter.airline);
-      this.orders = await this.api(`/api/orders?${qs.toString()}`);
-    },
-    async submitOrder(isDraft) {
-      this.errorMsg = ''; this.notice = '';
-      try {
-        const fd = new FormData();
-        Object.entries(this.orderForm).forEach(([k, v]) => { if (k !== 'file' && v !== null) fd.append(k, v); });
-        fd.append('save_as_draft', isDraft);
-        if (this.orderForm.file) fd.append('attachment', this.orderForm.file);
-        await this.api('/api/orders', { method: 'POST', body: fd });
-        this.notice = '订单已保存';
-        this.showOrderForm = false;
-        this.orderForm = { first_name: '', last_name: '', category: '蓝宝石', departure_date: '', departure_location: '', arrival_location: '', airline: '', file: null };
-        await Promise.all([this.loadOrders(), this.loadDashboard()]);
-      } catch (e) { this.errorMsg = e.message; }
-    },
-    async loadTickets() {
-      const list = await this.api('/api/after-sales');
-      this.tickets = list.map(t => ({ ...t, _refund: 0, _note: '' }));
-    },
-    async submitAfterSales() {
-      this.errorMsg = ''; this.notice = '';
-      try {
-        const fd = new FormData();
-        fd.append('order_id', this.asForm.order_id);
-        fd.append('reason', this.asForm.reason);
-        this.asForm.files.forEach(f => fd.append('files', f));
-        await this.api('/api/after-sales', { method: 'POST', body: fd });
-        this.notice = '售后申请已提交，关联订单状态已更新为【售后中】';
-        this.asForm = { order_id: '', reason: '', files: [] };
-        await Promise.all([this.loadTickets(), this.loadOrders(), this.loadDashboard()]);
-      } catch (e) { this.errorMsg = e.message; }
-    },
-    async loadAccountData() {
-      this.subaccounts = await this.api('/api/account/subaccounts');
-      this.auditLogs = await this.api('/api/account/audit-logs');
-    },
-    async changePassword() {
-      try {
-        await this.api('/api/account/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this.pwdForm) });
-        this.notice = '密码已修改'; this.pwdForm = { old_password: '', new_password: '' };
-        await this.loadAccountData();
-      } catch (e) { this.errorMsg = e.message; }
-    },
-    async createSub() {
-      try {
-        await this.api('/api/account/subaccounts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this.subForm) });
-        this.notice = '子账户已创建'; this.subForm = { username: '', display_name: '', password: '' };
-        await this.loadAccountData();
-      } catch (e) { this.errorMsg = e.message; }
-    },
-    async loadPendingAnnouncements() { this.pendingAnnouncements = await this.api('/api/announcements/pending'); },
-    async ackAnnouncement(id) {
-      await this.api(`/api/announcements/${id}/ack`, { method: 'POST' });
-      this.pendingAnnouncements = this.pendingAnnouncements.filter(a => a.id !== id);
-    },
-    async loadAdminData() {
-      const [c, a, al] = await Promise.all([
-        this.api('/api/admin/customers'),
-        this.api('/api/admin/announcements'),
-        this.api('/api/admin/alerts')
-      ]);
-      this.adminCustomers = c; this.adminAnnouncements = a; this.adminAlerts = al;
-    },
-    async adminChangeOrderStatus(id, status) {
-      await this.api(`/api/orders/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) });
-      this.notice = '订单状态已更新';
-      await this.loadOrders();
-    },
-    async reviewTicket(t, status) {
-      await this.api(`/api/admin/after-sales/${t.id}/review`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status, refund_amount: t._refund || 0, admin_note: t._note || '' })
-      });
-      this.notice = '售后审核已提交';
-      await Promise.all([this.loadTickets(), this.loadOrders(), this.loadAdminData()]);
-    },
-    async saveConfig() {
-      await this.api('/api/admin/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ max_incomplete_orders: this.configMaxIncomplete }) });
-      this.notice = '最大待完善信息订单上限已更新';
-    },
-    async publishAnnouncement() {
-      await this.api('/api/admin/announcements', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...this.annForm, is_active: true, is_mandatory: true }) });
-      this.notice = '强制公告已发布'; this.annForm = { title: '', content: '' };
-      await this.loadAdminData();
+        "airlines": ONEWORLD_AIRLINES,
+        "order_statuses": ORDER_STATUSES,
+        "max_incomplete_orders": get_max_incomplete(db),
     }
-  }
-}).mount('#app');
-</script>
-</body>
-</html>
+
+
+# ==================== 路由：认证 ====================
+@app.post("/api/auth/login")
+def login(req: LoginReq, db: Session = Depends(get_db)):
+    user = db.query(User).filter_by(username=req.username.strip()).first()
+    if not user or not verify_password(req.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="用户名或密码错误")
+    if not user.is_active:
+        raise HTTPException(status_code=403, detail="账户已被停用，请联系主账户或管理员")
+    token = create_signed_token(user.id)
+    log_audit(db, user, "登录系统", f"账号 {user.username} 登录成功")
+    return {
+        "token": token,
+        "user": {
+            "id": user.id,
+            "username": user.username,
+            "role": user.role,
+            "display_name": user.display_name or user.username,
+            "account_id": get_account_id(user),
+            "tier_level": user.tier_level,
+            "balance": user.balance,
+        },
+    }
+
+
+@app.post("/api/auth/logout")
+def logout():
+    return {"message": "已退出登录"}
+
+
+@app.get("/api/auth/me")
+def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    account = db.query(User).filter_by(id=get_account_id(user)).first()
+    return {
+        "id": user.id,
+        "username": user.username,
+        "role": user.role,
+        "display_name": user.display_name or user.username,
+        "account_id": get_account_id(user),
+        "tier_level": account.tier_level if account else user.tier_level,
+        "balance": account.balance if account else user.balance,
+    }
+
+
+@app.post("/api/account/password")
+def change_password(req: PasswordChangeReq, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if not verify_password(req.old_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="原密码不正确")
+    user.password_hash = hash_password(req.new_password)
+    db.commit()
+    log_audit(db, user, "修改密码", f"账号 {user.username} 修改了登录密码")
+    return {"message": "密码修改成功"}
+
+
+# ==================== 路由：客户仪表盘 ====================
+@app.get("/api/customer/dashboard")
+def customer_dashboard(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    acc_id = get_account_id(user)
+    account = db.query(User).filter_by(id=acc_id).first()
+    now = datetime.utcnow()
+    week_ago = now - timedelta(days=7)
+    month_ago = now - timedelta(days=30)
+
+    orders_7d = db.query(func.count(Order.id)).filter(Order.account_id == acc_id, Order.created_at >= week_ago).scalar() or 0
+    orders_30d = db.query(func.count(Order.id)).filter(Order.account_id == acc_id, Order.created_at >= month_ago).scalar() or 0
+    incomplete_orders = (
+        db.query(Order).filter(Order.account_id == acc_id, Order.status == "待完善信息").order_by(Order.created_at.desc()).all()
+    )
+    active_tickets = (
+        db.query(AfterSalesTicket)
+        .filter(AfterSalesTicket.account_id == acc_id, AfterSalesTicket.status == "待审核")
+        .order_by(AfterSalesTicket.created_at.desc())
+        .all()
+    )
+    recent_tickets = (
+        db.query(AfterSalesTicket)
+        .filter(AfterSalesTicket.account_id == acc_id)
+        .order_by(AfterSalesTicket.created_at.desc())
+        .limit(5)
+        .all()
+    )
+
+    pending_items = []
+    for o in incomplete_orders:
+        pending_items.append({
+            "type": "订单待完善",
+            "ref_no": o.order_no,
+            "title": f"{o.first_name} {o.last_name} ({o.category})",
+            "desc": "请补全起飞日期、起降地点、航司与机票截图",
+        })
+    for t in active_tickets:
+        pending_items.append({
+            "type": "售后审核中",
+            "ref_no": t.ticket_no,
+            "title": f"关联订单ID #{t.order_id}",
+            "desc": t.reason[:60],
+        })
+
+    return {
+        "orders_7d": orders_7d,
+        "orders_30d": orders_30d,
+        "incomplete_count": len(incomplete_orders),
+        "max_incomplete_orders": get_max_incomplete(db),
+        "tier_level": account.tier_level if account else "标准会员",
+        "balance": round(account.balance if account else 0.0, 2),
+        "pending_items": pending_items,
+        "recent_tickets": [
+            {
+                "id": t.id,
+                "ticket_no": t.ticket_no,
+                "order_id": t.order_id,
+                "status": t.status,
+                "refund_amount": t.refund_amount,
+                "created_at": t.created_at.isoformat(),
+            }
+            for t in recent_tickets
+        ],
+    }
+
+
+# ==================== 路由：强制公告（确认一次即不再弹出，支持撤回） ====================
+@app.get("/api/announcements/pending")
+def get_pending_announcements(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.role == "admin":
+        return []
+    acked_ids = {r.announcement_id for r in db.query(AnnouncementAck).filter_by(user_id=user.id).all()}
+    anns = db.query(Announcement).filter_by(is_active=True, is_mandatory=True).order_by(Announcement.id.desc()).all()
+    return [
+        {"id": a.id, "title": a.title, "content": a.content, "created_at": a.created_at.isoformat()}
+        for a in anns
+        if a.id not in acked_ids
+    ]
+
+
+@app.post("/api/announcements/{ann_id}/ack")
+def ack_announcement(ann_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    ann = db.query(Announcement).filter_by(id=ann_id).first()
+    if not ann:
+        raise HTTPException(status_code=404, detail="公告不存在")
+    exists = db.query(AnnouncementAck).filter_by(announcement_id=ann_id, user_id=user.id).first()
+    if not exists:
+        db.add(AnnouncementAck(announcement_id=ann_id, user_id=user.id))
+        db.commit()
+    return {"message": "已确认阅读公告"}
+
+
+# ==================== 路由：订单管理 ====================
+def serialize_order(o: Order):
+    return {
+        "id": o.id,
+        "order_no": o.order_no,
+        "account_id": o.account_id,
+        "created_by_id": o.created_by_id,
+        "first_name": o.first_name,
+        "last_name": o.last_name,
+        "category": o.category,
+        "departure_date": o.departure_date,
+        "departure_location": o.departure_location,
+        "arrival_location": o.arrival_location,
+        "airline": o.airline,
+        "attachment_path": o.attachment_path,
+        "status": o.status,
+        "extra_data": from_json(o.extra_data),
+        "created_at": o.created_at.isoformat(),
+        "updated_at": o.updated_at.isoformat() if o.updated_at else o.created_at.isoformat(),
+    }
+
+
+@app.get("/api/orders")
+def list_orders(
+    status: Optional[str] = Query(default=None),
+    airline: Optional[str] = Query(default=None),
+    keyword: Optional[str] = Query(default=None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    q = db.query(Order)
+    if user.role != "admin":
+        q = q.filter(Order.account_id == get_account_id(user))
+    if status:
+        q = q.filter(Order.status == status)
+    if airline:
+        q = q.filter(Order.airline == airline)
+    if keyword:
+        kw = f"%{keyword.strip()}%"
+        q = q.filter(
+            (Order.order_no.like(kw))
+            | (Order.first_name.like(kw))
+            | (Order.last_name.like(kw))
+            | (Order.departure_location.like(kw))
+            | (Order.arrival_location.like(kw))
+        )
+    return [serialize_order(o) for o in q.order_by(Order.created_at.desc()).all()]
+
+
+@app.get("/api/orders/{order_id}")
+def get_order(order_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    o = db.query(Order).filter_by(id=order_id).first()
+    if not o:
+        raise HTTPException(status_code=404, detail="订单不存在")
+    if user.role != "admin" and o.account_id != get_account_id(user):
+        record_security_alert(db, user, f"/api/orders/{order_id}", f"用户 [{user.username}] 越权尝试访问订单 #{order_id}")
+        raise HTTPException(status_code=403, detail="无权访问该订单，此行为已被记录并上报管理员")
+    return serialize_order(o)
+
+
+@app.post("/api/orders")
+def create_order(
+    first_name: str = Form(...),
+    last_name: str = Form(...),
+    category: str = Form(...),
+    departure_date: str = Form(""),
+    departure_location: str = Form(""),
+    arrival_location: str = Form(""),
+    airline: str = Form(""),
+    save_as_draft: bool = Form(False),
+    attachment: Optional[UploadFile] = File(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    acc_id = get_account_id(user)
+    is_complete = all([departure_date.strip(), departure_location.strip(), arrival_location.strip(), airline.strip()])
+    if save_as_draft:
+        status = "填写中"
+    elif is_complete:
+        status = "等待出行"
+    else:
+        status = "待完善信息"
+
+    if status == "待完善信息":
+        max_n = get_max_incomplete(db)
+        current_incomplete = db.query(func.count(Order.id)).filter(Order.account_id == acc_id, Order.status == "待完善信息").scalar() or 0
+        if current_incomplete >= max_n:
+            raise HTTPException(
+                status_code=400,
+                detail=f"待完善信息的订单已达上限（当前 {current_incomplete}/{max_n}），请先补全现有订单后再提交新订单。",
+            )
+
+    attach_path = save_upload_file(attachment) if attachment and attachment.filename else ""
+    order_no = f"OW{datetime.utcnow().strftime('%Y%m%d%H%M%S')}{secrets.randbelow(900)+100}"
+    order = Order(
+        order_no=order_no,
+        account_id=acc_id,
+        created_by_id=user.id,
+        first_name=first_name.strip(),
+        last_name=last_name.strip(),
+        category=category.strip(),
+        departure_date=departure_date.strip(),
+        departure_location=departure_location.strip(),
+        arrival_location=arrival_location.strip(),
+        airline=airline.strip(),
+        attachment_path=attach_path,
+        status=status,
+    )
+    db.add(order)
+    db.commit()
+    db.refresh(order)
+    log_audit(db, user, "新建订单", f"创建订单 {order.order_no} ({order.first_name} {order.last_name}, {order.category}, 状态: {order.status})")
+    return serialize_order(order)
+
+
+@app.put("/api/orders/{order_id}")
+def update_order(order_id: int, req: OrderUpdateReq, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    o = db.query(Order).filter_by(id=order_id).first()
+    if not o:
+        raise HTTPException(status_code=404, detail="订单不存在")
+    if user.role != "admin" and o.account_id != get_account_id(user):
+        record_security_alert(db, user, f"PUT /api/orders/{order_id}", f"用户 [{user.username}] 越权尝试修改订单 #{order_id}")
+        raise HTTPException(status_code=403, detail="无权修改该订单，此行为已被记录并上报管理员")
+
+    for field in ["first_name", "last_name", "category", "departure_date", "departure_location", "arrival_location", "airline"]:
+        val = getattr(req, field)
+        if val is not None:
+            setattr(o, field, val.strip())
+
+    if req.extra_data is not None:
+        merged = from_json(o.extra_data)
+        merged.update(req.extra_data)
+        o.extra_data = to_json(merged)
+
+    if req.status is not None and user.role == "admin":
+        o.status = req.status
+    elif user.role != "admin" and o.status in ("填写中", "待完善信息"):
+        if all([o.departure_date, o.departure_location, o.arrival_location, o.airline]):
+            o.status = "等待出行"
+
+    db.commit()
+    db.refresh(o)
+    log_audit(db, user, "更新订单", f"更新订单 {o.order_no}，当前状态: {o.status}")
+    return serialize_order(o)
+
+
+# ==================== 路由：售后管理 ====================
+def serialize_ticket(t: AfterSalesTicket):
+    return {
+        "id": t.id,
+        "ticket_no": t.ticket_no,
+        "order_id": t.order_id,
+        "account_id": t.account_id,
+        "reason": t.reason,
+        "attachment_paths": from_json(t.attachment_paths) if t.attachment_paths.startswith("[") else [],
+        "status": t.status,
+        "refund_amount": t.refund_amount,
+        "admin_note": t.admin_note,
+        "created_at": t.created_at.isoformat(),
+    }
+
+
+@app.get("/api/after-sales")
+def list_after_sales(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    q = db.query(AfterSalesTicket)
+    if user.role != "admin":
+        q = q.filter(AfterSalesTicket.account_id == get_account_id(user))
+    return [serialize_ticket(t) for t in q.order_by(AfterSalesTicket.created_at.desc()).all()]
+
+
+@app.post("/api/after-sales")
+def create_after_sales(
+    order_id: int = Form(...),
+    reason: str = Form(...),
+    files: List[UploadFile] = File(default=[]),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    order = db.query(Order).filter_by(id=order_id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="订单不存在")
+    if user.role != "admin" and order.account_id != get_account_id(user):
+        record_security_alert(db, user, f"POST /api/after-sales (order {order_id})", f"用户 [{user.username}] 越权为他人订单 #{order_id} 申请售后")
+        raise HTTPException(status_code=403, detail="无权对该订单申请售后，已记录告警")
+
+    paths = [save_upload_file(f) for f in files if f and f.filename]
+    ticket_no = f"AS{datetime.utcnow().strftime('%Y%m%d%H%M%S')}{secrets.randbelow(900)+100}"
+    ticket = AfterSalesTicket(
+        ticket_no=ticket_no,
+        order_id=order.id,
+        account_id=order.account_id,
+        created_by_id=user.id,
+        reason=reason.strip(),
+        attachment_paths=json.dumps(paths, ensure_ascii=False),
+        status="待审核",
+    )
+    order.status = "售后中"
+    db.add(ticket)
+    db.commit()
+    db.refresh(ticket)
+    log_audit(db, user, "申请售后", f"为订单 {order.order_no} 提交售后 {ticket.ticket_no}")
+    return serialize_ticket(ticket)
+
+
+# ==================== 路由：子账户与操作审计日志 ====================
+@app.get("/api/account/subaccounts")
+def list_subaccounts(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.role != "customer":
+        return []
+    subs = db.query(User).filter_by(parent_id=user.id, role="subaccount").order_by(User.id.desc()).all()
+    return [
+        {"id": s.id, "username": s.username, "display_name": s.display_name, "is_active": s.is_active, "created_at": s.created_at.isoformat()}
+        for s in subs
+    ]
+
+
+@app.post("/api/account/subaccounts")
+def create_subaccount(req: SubAccountCreateReq, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.role != "customer":
+        raise HTTPException(status_code=403, detail="仅客户主账户可创建子账户")
+    if db.query(User).filter_by(username=req.username.strip()).first():
+        raise HTTPException(status_code=400, detail="用户名已存在")
+    sub = User(
+        username=req.username.strip(),
+        password_hash=hash_password(req.password),
+        role="subaccount",
+        parent_id=user.id,
+        display_name=req.display_name or req.username.strip(),
+        tier_level=user.tier_level,
+    )
+    db.add(sub)
+    db.commit()
+    log_audit(db, user, "创建子账户", f"创建子账户 {sub.username}")
+    return {"message": "子账户创建成功", "id": sub.id}
+
+
+@app.get("/api/account/audit-logs")
+def get_audit_logs(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    acc_id = get_account_id(user)
+    logs = db.query(AuditLog).filter_by(account_id=acc_id).order_by(AuditLog.created_at.desc()).limit(100).all()
+    return [
+        {
+            "id": l.id,
+            "operator_username": l.operator_username,
+            "action": l.action,
+            "detail": l.detail,
+            "created_at": l.created_at.isoformat(),
+        }
+        for l in logs
+    ]
+
+
+# ==================== 路由：管理员专用 ====================
+@app.get("/api/admin/customers")
+def admin_list_customers(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    customers = db.query(User).filter(User.role == "customer").order_by(User.id.desc()).all()
+    return [
+        {
+            "id": c.id,
+            "username": c.username,
+            "display_name": c.display_name,
+            "tier_level": c.tier_level,
+            "balance": round(c.balance, 2),
+            "is_active": c.is_active,
+            "extra_data": from_json(c.extra_data),
+        }
+        for c in customers
+    ]
+
+
+@app.post("/api/admin/customers")
+def admin_create_customer(req: AdminCustomerCreateReq, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    uname = req.username.strip()
+    if not uname:
+        raise HTTPException(status_code=400, detail="用户名不能为空")
+    if db.query(User).filter_by(username=uname).first():
+        raise HTTPException(status_code=400, detail="用户名已存在")
+    c = User(
+        username=uname,
+        password_hash=hash_password(req.password),
+        role="customer",
+        display_name=req.display_name.strip() or uname,
+        tier_level=req.tier_level.strip() or "标准会员",
+        balance=req.balance,
+        is_active=req.is_active,
+        extra_data=to_json(req.extra_data),
+    )
+    db.add(c)
+    db.commit()
+    db.refresh(c)
+    return {"message": "客户账户已创建", "id": c.id}
+
+
+@app.put("/api/admin/customers/{cid}")
+def admin_update_customer(cid: int, req: AdminCustomerUpdateReq, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    c = db.query(User).filter_by(id=cid, role="customer").first()
+    if not c:
+        raise HTTPException(status_code=404, detail="客户不存在")
+    if req.display_name is not None:
+        c.display_name = req.display_name.strip()
+    if req.tier_level is not None:
+        c.tier_level = req.tier_level.strip()
+    if req.balance is not None:
+        c.balance = req.balance
+    if req.is_active is not None:
+        c.is_active = req.is_active
+    if req.new_password is not None and req.new_password.strip() != "":
+        if len(req.new_password.strip()) < 4:
+            raise HTTPException(status_code=400, detail="新密码至少 4 位")
+        c.password_hash = hash_password(req.new_password.strip())
+    if req.extra_data is not None:
+        merged = from_json(c.extra_data)
+        merged.update(req.extra_data)
+        c.extra_data = to_json(merged)
+    db.commit()
+    return {"message": "客户信息已更新"}
+
+
+@app.delete("/api/admin/customers/{cid}")
+def admin_delete_customer(cid: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    c = db.query(User).filter_by(id=cid, role="customer").first()
+    if not c:
+        raise HTTPException(status_code=404, detail="客户不存在")
+    # 清理该客户名下子账户、工单、订单、流水与审计日志
+    sub_ids = [s.id for s in db.query(User).filter_by(parent_id=cid, role="subaccount").all()]
+    all_acc_user_ids = [cid] + sub_ids
+    order_ids = [o.id for o in db.query(Order).filter_by(account_id=cid).all()]
+    if order_ids:
+        db.query(AfterSalesTicket).filter(AfterSalesTicket.order_id.in_(order_ids)).delete(synchronize_session=False)
+    db.query(AfterSalesTicket).filter_by(account_id=cid).delete(synchronize_session=False)
+    db.query(Order).filter_by(account_id=cid).delete(synchronize_session=False)
+    db.query(BalanceLog).filter_by(account_id=cid).delete(synchronize_session=False)
+    db.query(AuditLog).filter_by(account_id=cid).delete(synchronize_session=False)
+    db.query(AnnouncementAck).filter(AnnouncementAck.user_id.in_(all_acc_user_ids)).delete(synchronize_session=False)
+    if sub_ids:
+        db.query(User).filter(User.id.in_(sub_ids)).delete(synchronize_session=False)
+    db.delete(c)
+    db.commit()
+    return {"message": "客户账户及相关数据已删除"}
+
+
+@app.post("/api/admin/after-sales/{ticket_id}/review")
+def admin_review_after_sales(ticket_id: int, req: AfterSalesReviewReq, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    ticket = db.query(AfterSalesTicket).filter_by(id=ticket_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="售后工单不存在")
+    order = db.query(Order).filter_by(id=ticket.order_id).first()
+    account = db.query(User).filter_by(id=ticket.account_id).first()
+
+    ticket.status = req.status
+    ticket.admin_note = req.admin_note
+    if req.status == "已通过":
+        ticket.refund_amount = max(0.0, req.refund_amount)
+        if order:
+            order.status = "售后完成"
+        if account and req.refund_amount > 0:
+            account.balance = round((account.balance or 0.0) + req.refund_amount, 2)
+            db.add(
+                BalanceLog(
+                    account_id=account.id,
+                    change_amount=req.refund_amount,
+                    balance_after=account.balance,
+                    reason=f"售后工单 {ticket.ticket_no} 退款入账",
+                    ref_ticket_id=ticket.id,
+                )
+            )
+    elif req.status == "已驳回" and order:
+        order.status = "已出行"
+
+    db.commit()
+    return {"message": "售后审核完成"}
+
+
+@app.get("/api/admin/announcements")
+def admin_list_announcements(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    anns = db.query(Announcement).order_by(Announcement.id.desc()).all()
+    return [
+        {"id": a.id, "title": a.title, "content": a.content, "is_active": a.is_active, "is_mandatory": a.is_mandatory, "created_at": a.created_at.isoformat()}
+        for a in anns
+    ]
+
+
+@app.post("/api/admin/announcements")
+def admin_create_announcement(req: AnnouncementCreateReq, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    a = Announcement(title=req.title, content=req.content, is_active=req.is_active, is_mandatory=req.is_mandatory)
+    db.add(a)
+    db.commit()
+    return {"message": "公告已发布"}
+
+
+@app.post("/api/admin/announcements/{ann_id}/revoke")
+def admin_revoke_announcement(ann_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    a = db.query(Announcement).filter_by(id=ann_id).first()
+    if not a:
+        raise HTTPException(status_code=404, detail="公告不存在")
+    a.is_active = False
+    db.commit()
+    return {"message": "公告已撤回"}
+
+
+@app.put("/api/admin/config")
+def admin_update_config(req: ConfigUpdateReq, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    cfg = db.query(SystemConfig).filter_by(key="max_incomplete_orders").first()
+    if cfg:
+        cfg.value = str(req.max_incomplete_orders)
+    else:
+        db.add(SystemConfig(key="max_incomplete_orders", value=str(req.max_incomplete_orders)))
+    db.commit()
+    return {"message": "系统配置已更新", "max_incomplete_orders": req.max_incomplete_orders}
+
+
+@app.get("/api/admin/alerts")
+def admin_list_alerts(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    alerts = db.query(SecurityAlert).order_by(SecurityAlert.created_at.desc()).limit(100).all()
+    return [
+        {
+            "id": a.id,
+            "username": a.username,
+            "target_resource": a.target_resource,
+            "detail": a.detail,
+            "is_read": a.is_read,
+            "created_at": a.created_at.isoformat(),
+        }
+        for a in alerts
+    ]
+
+
+# ==================== 前端兜底路由（必须放在最后） ====================
+@app.get("/{full_path:path}")
+def catch_all(full_path: str):
+    if full_path.startswith("api/") or full_path.startswith("uploads/"):
+        raise HTTPException(status_code=404, detail="Not Found")
+    if os.path.exists(STATIC_INDEX):
+        return FileResponse(STATIC_INDEX)
+    raise HTTPException(status_code=404, detail=f"Not Found: {STATIC_INDEX}")
