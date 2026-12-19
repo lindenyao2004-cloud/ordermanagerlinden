@@ -1,4 +1,6 @@
+import base64
 import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -29,6 +31,7 @@ from sqlalchemy.orm import Session, declarative_base, sessionmaker
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_INDEX = os.path.join(BASE_DIR, "static", "index.html")
 IS_VERCEL = bool(os.environ.get("VERCEL"))
+SECRET_KEY = os.environ.get("SECRET_KEY", "oneworld-vercel-secret-key-change-me")
 
 if IS_VERCEL:
     DB_URL = "sqlite:////tmp/app.db"
@@ -64,7 +67,7 @@ ONEWORLD_AIRLINES = [
 ORDER_STATUSES = ["填写中", "待完善信息", "等待出行", "已出行", "售后中", "售后完成"]
 
 
-# ==================== 密码与序列化工具 ====================
+# ==================== 密码与无状态签名令牌工具 ====================
 def hash_password(password: str, salt: Optional[str] = None) -> str:
     salt = salt or secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100000).hex()
@@ -77,6 +80,29 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return secrets.compare_digest(hash_password(password, salt), stored_hash)
     except ValueError:
         return False
+
+
+def create_signed_token(user_id: int) -> str:
+    exp = int((datetime.utcnow() + timedelta(days=7)).timestamp())
+    payload = f"{user_id}:{exp}".encode("utf-8")
+    sig = hmac.new(SECRET_KEY.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+    raw = f"{user_id}:{exp}:{sig}".encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("utf-8")
+
+
+def parse_signed_token(token: str) -> Optional[int]:
+    try:
+        decoded = base64.urlsafe_b64decode(token.encode("utf-8")).decode("utf-8")
+        user_id_str, exp_str, sig = decoded.split(":", 2)
+        payload = f"{user_id_str}:{exp_str}".encode("utf-8")
+        expected_sig = hmac.new(SECRET_KEY.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected_sig):
+            return None
+        if int(exp_str) < int(datetime.utcnow().timestamp()):
+            return None
+        return int(user_id_str)
+    except Exception:
+        return None
 
 
 def to_json(data: Optional[dict]) -> str:
@@ -105,13 +131,6 @@ class User(Base):
     balance = Column(Float, default=0.0)
     is_active = Column(Boolean, default=True)
     extra_data = Column(Text, default="{}")
-    created_at = Column(DateTime, default=datetime.utcnow)
-
-
-class SessionToken(Base):
-    __tablename__ = "session_tokens"
-    token = Column(String(128), primary_key=True)
-    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -294,10 +313,10 @@ def get_current_user(authorization: Optional[str] = Header(default=None), db: Se
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="未登录或登录已过期")
     token = authorization.split(" ", 1)[1].strip()
-    sess = db.query(SessionToken).filter_by(token=token).first()
-    if not sess:
+    user_id = parse_signed_token(token)
+    if user_id is None:
         raise HTTPException(status_code=401, detail="无效的登录令牌")
-    user = db.query(User).filter_by(id=sess.user_id).first()
+    user = db.query(User).filter_by(id=user_id).first()
     if not user or not user.is_active:
         raise HTTPException(status_code=403, detail="账户不存在或已被停用")
     return user
@@ -401,9 +420,7 @@ def login(req: LoginReq, db: Session = Depends(get_db)):
         raise HTTPException(status_code=401, detail="用户名或密码错误")
     if not user.is_active:
         raise HTTPException(status_code=403, detail="账户已被停用，请联系主账户或管理员")
-    token = secrets.token_hex(32)
-    db.add(SessionToken(token=token, user_id=user.id))
-    db.commit()
+    token = create_signed_token(user.id)
     log_audit(db, user, "登录系统", f"账号 {user.username} 登录成功")
     return {
         "token": token,
@@ -420,11 +437,7 @@ def login(req: LoginReq, db: Session = Depends(get_db)):
 
 
 @app.post("/api/auth/logout")
-def logout(authorization: Optional[str] = Header(default=None), db: Session = Depends(get_db)):
-    if authorization and authorization.startswith("Bearer "):
-        token = authorization.split(" ", 1)[1].strip()
-        db.query(SessionToken).filter_by(token=token).delete()
-        db.commit()
+def logout():
     return {"message": "已退出登录"}
 
 
