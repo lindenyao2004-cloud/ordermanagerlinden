@@ -395,6 +395,25 @@ class ConfigUpdateReq(BaseModel):
     max_incomplete_orders: int = Field(..., ge=1, le=100)
 
 
+class AdminCustomerCreateReq(BaseModel):
+    username: str
+    password: str = Field(..., min_length=4)
+    display_name: str = ""
+    tier_level: str = "标准会员"
+    balance: float = 0.0
+    is_active: bool = True
+    extra_data: Optional[Dict[str, Any]] = None
+
+
+class AdminCustomerUpdateReq(BaseModel):
+    display_name: Optional[str] = None
+    tier_level: Optional[str] = None
+    balance: Optional[float] = None
+    is_active: Optional[bool] = None
+    new_password: Optional[str] = None
+    extra_data: Optional[Dict[str, Any]] = None
+
+
 # ==================== 路由：首页与元数据 ====================
 @app.get("/")
 def serve_index():
@@ -531,7 +550,7 @@ def customer_dashboard(user: User = Depends(get_current_user), db: Session = Dep
     }
 
 
-# ==================== 路由：强制公告 ====================
+# ==================== 路由：强制公告（确认一次即不再弹出，支持撤回） ====================
 @app.get("/api/announcements/pending")
 def get_pending_announcements(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if user.role == "admin":
@@ -827,6 +846,77 @@ def admin_list_customers(admin: User = Depends(require_admin), db: Session = Dep
     ]
 
 
+@app.post("/api/admin/customers")
+def admin_create_customer(req: AdminCustomerCreateReq, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    uname = req.username.strip()
+    if not uname:
+        raise HTTPException(status_code=400, detail="用户名不能为空")
+    if db.query(User).filter_by(username=uname).first():
+        raise HTTPException(status_code=400, detail="用户名已存在")
+    c = User(
+        username=uname,
+        password_hash=hash_password(req.password),
+        role="customer",
+        display_name=req.display_name.strip() or uname,
+        tier_level=req.tier_level.strip() or "标准会员",
+        balance=req.balance,
+        is_active=req.is_active,
+        extra_data=to_json(req.extra_data),
+    )
+    db.add(c)
+    db.commit()
+    db.refresh(c)
+    return {"message": "客户账户已创建", "id": c.id}
+
+
+@app.put("/api/admin/customers/{cid}")
+def admin_update_customer(cid: int, req: AdminCustomerUpdateReq, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    c = db.query(User).filter_by(id=cid, role="customer").first()
+    if not c:
+        raise HTTPException(status_code=404, detail="客户不存在")
+    if req.display_name is not None:
+        c.display_name = req.display_name.strip()
+    if req.tier_level is not None:
+        c.tier_level = req.tier_level.strip()
+    if req.balance is not None:
+        c.balance = req.balance
+    if req.is_active is not None:
+        c.is_active = req.is_active
+    if req.new_password is not None and req.new_password.strip() != "":
+        if len(req.new_password.strip()) < 4:
+            raise HTTPException(status_code=400, detail="新密码至少 4 位")
+        c.password_hash = hash_password(req.new_password.strip())
+    if req.extra_data is not None:
+        merged = from_json(c.extra_data)
+        merged.update(req.extra_data)
+        c.extra_data = to_json(merged)
+    db.commit()
+    return {"message": "客户信息已更新"}
+
+
+@app.delete("/api/admin/customers/{cid}")
+def admin_delete_customer(cid: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    c = db.query(User).filter_by(id=cid, role="customer").first()
+    if not c:
+        raise HTTPException(status_code=404, detail="客户不存在")
+    # 清理该客户名下子账户、工单、订单、流水与审计日志
+    sub_ids = [s.id for s in db.query(User).filter_by(parent_id=cid, role="subaccount").all()]
+    all_acc_user_ids = [cid] + sub_ids
+    order_ids = [o.id for o in db.query(Order).filter_by(account_id=cid).all()]
+    if order_ids:
+        db.query(AfterSalesTicket).filter(AfterSalesTicket.order_id.in_(order_ids)).delete(synchronize_session=False)
+    db.query(AfterSalesTicket).filter_by(account_id=cid).delete(synchronize_session=False)
+    db.query(Order).filter_by(account_id=cid).delete(synchronize_session=False)
+    db.query(BalanceLog).filter_by(account_id=cid).delete(synchronize_session=False)
+    db.query(AuditLog).filter_by(account_id=cid).delete(synchronize_session=False)
+    db.query(AnnouncementAck).filter(AnnouncementAck.user_id.in_(all_acc_user_ids)).delete(synchronize_session=False)
+    if sub_ids:
+        db.query(User).filter(User.id.in_(sub_ids)).delete(synchronize_session=False)
+    db.delete(c)
+    db.commit()
+    return {"message": "客户账户及相关数据已删除"}
+
+
 @app.post("/api/admin/after-sales/{ticket_id}/review")
 def admin_review_after_sales(ticket_id: int, req: AfterSalesReviewReq, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     ticket = db.query(AfterSalesTicket).filter_by(id=ticket_id).first()
@@ -874,6 +964,16 @@ def admin_create_announcement(req: AnnouncementCreateReq, admin: User = Depends(
     db.add(a)
     db.commit()
     return {"message": "公告已发布"}
+
+
+@app.post("/api/admin/announcements/{ann_id}/revoke")
+def admin_revoke_announcement(ann_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    a = db.query(Announcement).filter_by(id=ann_id).first()
+    if not a:
+        raise HTTPException(status_code=404, detail="公告不存在")
+    a.is_active = False
+    db.commit()
+    return {"message": "公告已撤回"}
 
 
 @app.put("/api/admin/config")
