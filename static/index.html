@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>寰宇一家订单与售后管理系统</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+</head>
+<body class="bg-slate-50 text-slate-800">
+<div id="app" class="min-h-screen">
+  <!-- 登录页 -->
+  <div v-if="!user" class="flex min-h-screen items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl bg-white p-8 shadow-lg border border-slate-100">
+      <h1 class="text-2xl font-bold text-slate-900 text-center">订单与售后管理系统</h1>
+      <p class="mt-2 text-center text-sm text-slate-500">根据账号角色自动进入客户版或管理版界面</p>
+      <form @submit.prevent="login" class="mt-6 space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">账号</label>
+          <input v-model="loginForm.username" required class="w-full rounded-lg border px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="admin 或 demo" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">密码</label>
+          <input v-model="loginForm.password" type="password" required class="w-full rounded-lg border px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="请输入密码" />
+        </div>
+        <div v-if="errorMsg" class="text-sm text-red-600 bg-red-50 p-2 rounded">{{ errorMsg }}</div>
+        <button class="w-full rounded-lg bg-indigo-600 py-2.5 text-white font-medium hover:bg-indigo-700 transition">登录</button>
+      </form>
+      <div class="mt-5 text-xs text-slate-400 text-center">
+        默认体验账号：客户 <code>demo / demo123</code> ｜ 管理员 <code>admin / admin123</code>
+      </div>
+    </div>
+  </div>
+
+  <!-- 主应用 -->
+  <div v-else class="flex min-h-screen">
+    <aside class="w-60 bg-slate-900 text-slate-200 flex flex-col">
+      <div class="p-5 border-b border-slate-800">
+        <div class="font-bold text-white text-lg">oneworld 管理台</div>
+        <div class="text-xs text-slate-400 mt-1">{{ user.display_name }} ({{ user.role === 'admin' ? '管理员' : user.role === 'subaccount' ? '子账户' : '主客户' }})</div>
+      </div>
+      <nav class="flex-1 p-3 space-y-1 text-sm">
+        <template v-if="user.role !== 'admin'">
+          <button @click="tab='dashboard'" :class="navCls('dashboard')">网站主页</button>
+          <button @click="tab='orders'" :class="navCls('orders')">订单管理</button>
+          <button @click="tab='aftersales'" :class="navCls('aftersales')">售后申请</button>
+          <button @click="tab='account'" :class="navCls('account')">账户与子账户</button>
+        </template>
+        <template v-else>
+          <button @click="tab='admin_orders'" :class="navCls('admin_orders')">全量订单管理</button>
+          <button @click="tab='admin_aftersales'" :class="navCls('admin_aftersales')">售后审核与退款</button>
+          <button @click="tab='admin_customers'" :class="navCls('admin_customers')">客户与系统设置</button>
+          <button @click="tab='admin_announcements'" :class="navCls('admin_announcements')">公告管理</button>
+          <button @click="tab='admin_alerts'" :class="navCls('admin_alerts')">安全告警中心</button>
+        </template>
+      </nav>
+      <div class="p-4 border-t border-slate-800">
+        <button @click="logout" class="w-full rounded bg-slate-800 hover:bg-slate-700 py-2 text-sm">退出登录</button>
+      </div>
+    </aside>
+
+    <main class="flex-1 p-6 overflow-y-auto">
+      <div v-if="notice" class="mb-4 rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-2 text-emerald-700 text-sm flex justify-between">
+        <span>{{ notice }}</span><button @click="notice=''">×</button>
+      </div>
+      <div v-if="errorMsg" class="mb-4 rounded-lg bg-red-50 border border-red-200 px-4 py-2 text-red-700 text-sm flex justify-between">
+        <span>{{ errorMsg }}</span><button @click="errorMsg=''">×</button>
+      </div>
+
+      <!-- 客户：网站主页 -->
+      <section v-if="tab==='dashboard'" class="space-y-6">
+        <h2 class="text-xl font-bold">网站主页</h2>
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div class="bg-white p-5 rounded-xl shadow-sm border"><div class="text-sm text-slate-500">近一周订单量</div><div class="text-3xl font-bold mt-2">{{ dashboard.orders_7d }}</div></div>
+          <div class="bg-white p-5 rounded-xl shadow-sm border"><div class="text-sm text-slate-500">近一月订单量</div><div class="text-3xl font-bold mt-2">{{ dashboard.orders_30d }}</div></div>
+          <div class="bg-white p-5 rounded-xl shadow-sm border"><div class="text-sm text-slate-500">当前客户等级</div><div class="text-2xl font-bold mt-2 text-indigo-600">{{ dashboard.tier_level }}</div></div>
+          <div class="bg-white p-5 rounded-xl shadow-sm border"><div class="text-sm text-slate-500">当前储蓄金额</div><div class="text-3xl font-bold mt-2 text-emerald-600">¥{{ dashboard.balance }}</div></div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="bg-white p-5 rounded-xl shadow-sm border">
+            <h3 class="font-semibold mb-3">待完成事项（待完善 {{ dashboard.incomplete_count }} / 上限 {{ dashboard.max_incomplete_orders }}）</h3>
+            <div v-if="!dashboard.pending_items.length" class="text-sm text-slate-400">暂无待完成事项</div>
+            <ul v-else class="space-y-2 text-sm">
+              <li v-for="(item, idx) in dashboard.pending_items" :key="idx" class="p-3 rounded-lg bg-amber-50 border border-amber-100">
+                <div class="font-medium text-amber-800">[{{ item.type }}] {{ item.ref_no }} - {{ item.title }}</div>
+                <div class="text-amber-700 text-xs mt-1">{{ item.desc }}</div>
+              </li>
+            </ul>
+          </div>
+          <div class="bg-white p-5 rounded-xl shadow-sm border">
+            <h3 class="font-semibold mb-3">近期售后进度</h3>
+            <div v-if="!dashboard.recent_tickets.length" class="text-sm text-slate-400">暂无售后记录</div>
+            <ul v-else class="space-y-2 text-sm">
+              <li v-for="t in dashboard.recent_tickets" :key="t.id" class="p-3 rounded-lg bg-slate-50 border flex justify-between items-center">
+                <div><div class="font-medium">{{ t.ticket_no }} (订单#{{ t.order_id }})</div><div class="text-xs text-slate-500">退款金额：¥{{ t.refund_amount }}</div></div>
+                <span class="px-2 py-1 rounded text-xs bg-indigo-100 text-indigo-700">{{ t.status }}</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 客户：订单管理 -->
+      <section v-if="tab==='orders'" class="space-y-6">
+        <div class="flex justify-between items-center">
+          <h2 class="text-xl font-bold">订单管理</h2>
+          <button @click="showOrderForm = !showOrderForm" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-indigo-700">
+            {{ showOrderForm ? '收起表单' : '+ 新建订单' }}
+          </button>
+        </div>
+
+        <form v-if="showOrderForm" @submit.prevent="submitOrder(false)" class="bg-white p-5 rounded-xl shadow-sm border space-y-4">
+          <div class="text-sm text-slate-500">只需填写 First Name、Last Name 和类别即可快捷提交（进入「待完善信息」状态）。</div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <input v-model="orderForm.first_name" required placeholder="First Name *" class="border rounded-lg px-3 py-2 text-sm" />
+            <input v-model="orderForm.last_name" required placeholder="Last Name *" class="border rounded-lg px-3 py-2 text-sm" />
+            <select v-model="orderForm.category" required class="border rounded-lg px-3 py-2 text-sm">
+              <option value="蓝宝石">蓝宝石 (Sapphire)</option>
+              <option value="绿宝石">绿宝石 (Emerald)</option>
+            </select>
+            <input v-model="orderForm.departure_date" type="date" class="border rounded-lg px-3 py-2 text-sm" />
+            <input v-model="orderForm.departure_location" placeholder="起飞地点 (如 PEK/SHA)" class="border rounded-lg px-3 py-2 text-sm" />
+            <input v-model="orderForm.arrival_location" placeholder="降落地点 (如 LHR/HKG)" class="border rounded-lg px-3 py-2 text-sm" />
+            <select v-model="orderForm.airline" class="border rounded-lg px-3 py-2 text-sm md:col-span-2">
+              <option value="">选择寰宇一家航空公司（可选）</option>
+              <option v-for="a in meta.airlines" :key="a" :value="a">{{ a }}</option>
+            </select>
+            <input type="file" @change="e => orderForm.file = e.target.files[0]" accept="image/*" class="text-sm" />
+          </div>
+          <div class="flex gap-2">
+            <button type="submit" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm">提交订单</button>
+            <button type="button" @click="submitOrder(true)" class="bg-slate-200 text-slate-700 px-4 py-2 rounded-lg text-sm">存为填写中草稿</button>
+          </div>
+        </form>
+
+        <div class="bg-white p-4 rounded-xl shadow-sm border flex flex-wrap gap-3">
+          <input v-model="orderFilter.keyword" placeholder="搜索单号/姓名/地点" class="border rounded-lg px-3 py-1.5 text-sm" />
+          <select v-model="orderFilter.status" class="border rounded-lg px-3 py-1.5 text-sm">
+            <option value="">全部状态</option>
+            <option v-for="s in meta.order_statuses" :key="s" :value="s">{{ s }}</option>
+          </select>
+          <select v-model="orderFilter.airline" class="border rounded-lg px-3 py-1.5 text-sm">
+            <option value="">全部航司</option>
+            <option v-for="a in meta.airlines" :key="a" :value="a">{{ a }}</option>
+          </select>
+          <button @click="loadOrders" class="bg-slate-800 text-white px-4 py-1.5 rounded-lg text-sm">筛选</button>
+        </div>
+
+        <div class="bg-white rounded-xl shadow-sm border overflow-x-auto">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 border-b text-slate-600">
+              <tr>
+                <th class="p-3">订单号</th><th class="p-3">姓名</th><th class="p-3">类别</th>
+                <th class="p-3">航司</th><th class="p-3">行程</th><th class="p-3">日期</th>
+                <th class="p-3">状态</th><th class="p-3">附件</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="o in orders" :key="o.id" class="border-b hover:bg-slate-50">
+                <td class="p-3 font-mono text-xs">{{ o.order_no }}</td>
+                <td class="p-3">{{ o.first_name }} {{ o.last_name }}</td>
+                <td class="p-3">{{ o.category }}</td>
+                <td class="p-3">{{ o.airline || '-' }}</td>
+                <td class="p-3">{{ o.departure_location || '-' }} → {{ o.arrival_location || '-' }}</td>
+                <td class="p-3">{{ o.departure_date || '-' }}</td>
+                <td class="p-3"><span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 text-xs">{{ o.status }}</span></td>
+                <td class="p-3"><a v-if="o.attachment_path" :href="o.attachment_path" target="_blank" class="text-indigo-600 underline text-xs">查看</a><span v-else>-</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 客户：售后申请 -->
+      <section v-if="tab==='aftersales'" class="space-y-6">
+        <h2 class="text-xl font-bold">售后申请与进度</h2>
+        <form @submit.prevent="submitAfterSales" class="bg-white p-5 rounded-xl shadow-sm border space-y-4 max-w-2xl">
+          <div>
+            <label class="block text-sm mb-1">选择订单</label>
+            <select v-model="asForm.order_id" required class="w-full border rounded-lg px-3 py-2 text-sm">
+              <option value="">请选择需要售后的订单</option>
+              <option v-for="o in orders" :key="o.id" :value="o.id">{{ o.order_no }} - {{ o.first_name }} {{ o.last_name }} ({{ o.status }})</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-sm mb-1">售后原因</label>
+            <textarea v-model="asForm.reason" required rows="3" class="w-full border rounded-lg px-3 py-2 text-sm" placeholder="请详细描述售后原因"></textarea>
+          </div>
+          <div>
+            <label class="block text-sm mb-1">上传售后凭证（图片/视频，可多选）</label>
+            <input type="file" multiple @change="e => asForm.files = Array.from(e.target.files)" class="text-sm" />
+          </div>
+          <button class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm">提交售后申请</button>
+        </form>
+
+        <div class="bg-white rounded-xl shadow-sm border overflow-x-auto">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 border-b"><tr><th class="p-3">售后单号</th><th class="p-3">关联订单ID</th><th class="p-3">原因</th><th class="p-3">状态</th><th class="p-3">退回储蓄</th><th class="p-3">管理员备注</th></tr></thead>
+            <tbody>
+              <tr v-for="t in tickets" :key="t.id" class="border-b">
+                <td class="p-3 font-mono text-xs">{{ t.ticket_no }}</td>
+                <td class="p-3">#{{ t.order_id }}</td>
+                <td class="p-3">{{ t.reason }}</td>
+                <td class="p-3">{{ t.status }}</td>
+                <td class="p-3 text-emerald-600 font-medium">¥{{ t.refund_amount }}</td>
+                <td class="p-3 text-slate-500">{{ t.admin_note || '-' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 客户：账户与子账户 -->
+      <section v-if="tab==='account'" class="space-y-6">
+        <h2 class="text-xl font-bold">账户管理</h2>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <form @submit.prevent="changePassword" class="bg-white p-5 rounded-xl shadow-sm border space-y-3">
+            <h3 class="font-semibold">修改当前账号密码</h3>
+            <input v-model="pwdForm.old_password" type="password" required placeholder="原密码" class="w-full border rounded-lg px-3 py-2 text-sm" />
+            <input v-model="pwdForm.new_password" type="password" required placeholder="新密码（至少4位）" class="w-full border rounded-lg px-3 py-2 text-sm" />
+            <button class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm">保存新密码</button>
+          </form>
+
+          <div v-if="user.role==='customer'" class="bg-white p-5 rounded-xl shadow-sm border space-y-3">
+            <h3 class="font-semibold">创建子账户</h3>
+            <form @submit.prevent="createSub" class="space-y-2">
+              <input v-model="subForm.username" required placeholder="子账户登录名" class="w-full border rounded-lg px-3 py-2 text-sm" />
+              <input v-model="subForm.display_name" placeholder="显示名称" class="w-full border rounded-lg px-3 py-2 text-sm" />
+              <input v-model="subForm.password" type="password" required placeholder="初始密码" class="w-full border rounded-lg px-3 py-2 text-sm" />
+              <button class="bg-slate-800 text-white px-4 py-2 rounded-lg text-sm">添加子账户</button>
+            </form>
+            <div class="pt-3 border-t space-y-1 text-sm">
+              <div v-for="s in subaccounts" :key="s.id" class="flex justify-between items-center py-1">
+                <span>{{ s.username }} ({{ s.display_name }})</span>
+                <span class="text-xs" :class="s.is_active ? 'text-emerald-600' : 'text-red-500'">{{ s.is_active ? '正常' : '停用' }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-white p-5 rounded-xl shadow-sm border">
+          <h3 class="font-semibold mb-3">账户与子账户操作日志</h3>
+          <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 border-b"><tr><th class="p-2">时间</th><th class="p-2">操作人</th><th class="p-2">动作</th><th class="p-2">详情</th></tr></thead>
+            <tbody>
+              <tr v-for="l in auditLogs" :key="l.id" class="border-b">
+                <td class="p-2 text-xs text-slate-500">{{ l.created_at.slice(0,19).replace('T',' ') }}</td>
+                <td class="p-2 font-medium">{{ l.operator_username }}</td>
+                <td class="p-2">{{ l.action }}</td>
+                <td class="p-2">{{ l.detail }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 管理员：全量订单 -->
+      <section v-if="tab==='admin_orders'" class="space-y-4">
+        <h2 class="text-xl font-bold">全量订单管理</h2>
+        <div class="bg-white rounded-xl shadow-sm border overflow-x-auto">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 border-b"><tr><th class="p-3">订单号</th><th class="p-3">归属客户ID</th><th class="p-3">姓名</th><th class="p-3">类别</th><th class="p-3">当前状态</th><th class="p-3">修改状态</th></tr></thead>
+            <tbody>
+              <tr v-for="o in orders" :key="o.id" class="border-b">
+                <td class="p-3 font-mono text-xs">{{ o.order_no }}</td>
+                <td class="p-3">#{{ o.account_id }}</td>
+                <td class="p-3">{{ o.first_name }} {{ o.last_name }}</td>
+                <td class="p-3">{{ o.category }}</td>
+                <td class="p-3">{{ o.status }}</td>
+                <td class="p-3">
+                  <select :value="o.status" @change="e => adminChangeOrderStatus(o.id, e.target.value)" class="border rounded px-2 py-1 text-xs">
+                    <option v-for="s in meta.order_statuses" :key="s" :value="s">{{ s }}</option>
+                  </select>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 管理员：售后审核 -->
+      <section v-if="tab==='admin_aftersales'" class="space-y-4">
+        <h2 class="text-xl font-bold">售后审核与退款入账</h2>
+        <div class="space-y-3">
+          <div v-for="t in tickets" :key="t.id" class="bg-white p-4 rounded-xl shadow-sm border flex flex-wrap justify-between items-center gap-4">
+            <div class="text-sm">
+              <div class="font-semibold">{{ t.ticket_no }} ｜ 关联订单#{{ t.order_id }} ｜ 客户#{{ t.account_id }}</div>
+              <div class="text-slate-600 mt-1">原因：{{ t.reason }}</div>
+              <div class="text-xs text-slate-400 mt-1">状态：{{ t.status }} ｜ 已退：¥{{ t.refund_amount }}</div>
+            </div>
+            <div v-if="t.status==='待审核'" class="flex items-center gap-2">
+              <input v-model.number="t._refund" type="number" step="0.01" placeholder="退回储蓄金额" class="w-32 border rounded px-2 py-1 text-sm" />
+              <input v-model="t._note" placeholder="审核备注" class="w-40 border rounded px-2 py-1 text-sm" />
+              <button @click="reviewTicket(t, '已通过')" class="bg-emerald-600 text-white px-3 py-1 rounded text-sm">通过并退款</button>
+              <button @click="reviewTicket(t, '已驳回')" class="bg-red-600 text-white px-3 py-1 rounded text-sm">驳回</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 管理员：客户与系统设置 -->
+      <section v-if="tab==='admin_customers'" class="space-y-6">
+        <h2 class="text-xl font-bold">客户与系统配置</h2>
+        <div class="bg-white p-5 rounded-xl shadow-sm border flex items-center gap-3">
+          <label class="text-sm font-medium">单个客户最大允许「待完善信息」订单数：</label>
+          <input v-model.number="configMaxIncomplete" type="number" min="1" class="w-24 border rounded px-2 py-1 text-sm" />
+          <button @click="saveConfig" class="bg-indigo-600 text-white px-4 py-1.5 rounded text-sm">保存上限</button>
+        </div>
+        <div class="bg-white rounded-xl shadow-sm border overflow-x-auto">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 border-b"><tr><th class="p-3">ID</th><th class="p-3">用户名</th><th class="p-3">名称</th><th class="p-3">等级</th><th class="p-3">储蓄余额</th></tr></thead>
+            <tbody>
+              <tr v-for="c in adminCustomers" :key="c.id" class="border-b">
+                <td class="p-3">#{{ c.id }}</td><td class="p-3">{{ c.username }}</td><td class="p-3">{{ c.display_name }}</td>
+                <td class="p-3">{{ c.tier_level }}</td><td class="p-3 text-emerald-600 font-semibold">¥{{ c.balance }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 管理员：公告管理 -->
+      <section v-if="tab==='admin_announcements'" class="space-y-6">
+        <h2 class="text-xl font-bold">强制公告管理</h2>
+        <form @submit.prevent="publishAnnouncement" class="bg-white p-5 rounded-xl shadow-sm border space-y-3 max-w-xl">
+          <input v-model="annForm.title" required placeholder="公告标题" class="w-full border rounded-lg px-3 py-2 text-sm" />
+          <textarea v-model="annForm.content" required rows="3" placeholder="公告内容（客户登录后必须点击确认）" class="w-full border rounded-lg px-3 py-2 text-sm"></textarea>
+          <button class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm">发布强制公告</button>
+        </form>
+        <div class="space-y-2">
+          <div v-for="a in adminAnnouncements" :key="a.id" class="bg-white p-4 rounded-xl border text-sm">
+            <div class="font-semibold">{{ a.title }}</div>
+            <div class="text-slate-600 mt-1">{{ a.content }}</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 管理员：安全告警 -->
+      <section v-if="tab==='admin_alerts'" class="space-y-4">
+        <h2 class="text-xl font-bold text-red-700">越权访问安全告警中心</h2>
+        <div v-if="!adminAlerts.length" class="bg-white p-6 rounded-xl border text-sm text-slate-400">暂无越权告警记录</div>
+        <div v-else class="space-y-2">
+          <div v-for="al in adminAlerts" :key="al.id" class="bg-red-50 border border-red-200 p-4 rounded-xl text-sm">
+            <div class="font-semibold text-red-800">账号：{{ al.username }} ｜ 目标：{{ al.target_resource }}</div>
+            <div class="text-red-700 mt-1">{{ al.detail }}</div>
+            <div class="text-xs text-red-500 mt-1">{{ al.created_at.slice(0,19).replace('T',' ') }}</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 客户登录强制公告弹窗 -->
+  <div v-if="pendingAnnouncements.length" class="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50">
+    <div class="bg-white max-w-lg w-full rounded-2xl p-6 shadow-2xl space-y-4">
+      <div class="text-lg font-bold text-slate-900">重要公告：{{ pendingAnnouncements[0].title }}</div>
+      <div class="text-sm text-slate-600 whitespace-pre-wrap leading-relaxed">{{ pendingAnnouncements[0].content }}</div>
+      <button @click="ackAnnouncement(pendingAnnouncements[0].id)" class="w-full bg-indigo-600 text-white py-2.5 rounded-lg font-medium hover:bg-indigo-700">
+        我已阅读并确认
+      </button>
+    </div>
+  </div>
+</div>
+
+<script>
+const { createApp } = Vue;
+createApp({
+  data() {
+    return {
+      token: localStorage.getItem('ow_token') || '',
+      user: null,
+      tab: 'dashboard',
+      meta: { airlines: [], order_statuses: [], max_incomplete_orders: 3 },
+      errorMsg: '', notice: '',
+      loginForm: { username: '', password: '' },
+      dashboard: { orders_7d: 0, orders_30d: 0, incomplete_count: 0, max_incomplete_orders: 3, tier_level: '', balance: 0, pending_items: [], recent_tickets: [] },
+      orders: [], showOrderForm: false,
+      orderForm: { first_name: '', last_name: '', category: '蓝宝石', departure_date: '', departure_location: '', arrival_location: '', airline: '', file: null },
+      orderFilter: { keyword: '', status: '', airline: '' },
+      tickets: [],
+      asForm: { order_id: '', reason: '', files: [] },
+      pwdForm: { old_password: '', new_password: '' },
+      subForm: { username: '', display_name: '', password: '' },
+      subaccounts: [], auditLogs: [],
+      pendingAnnouncements: [],
+      adminCustomers: [], adminAnnouncements: [], adminAlerts: [],
+      configMaxIncomplete: 3,
+      annForm: { title: '', content: '' }
+    };
+  },
+  async mounted() {
+    await this.loadMeta();
+    if (this.token) await this.bootstrap();
+  },
+  methods: {
+    navCls(t) {
+      return `w-full text-left px-3 py-2 rounded-lg transition ${this.tab===t ? 'bg-indigo-600 text-white' : 'hover:bg-slate-800'}`;
+    },
+    async api(path, options = {}) {
+      const headers = options.headers || {};
+      if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
+      const res = await fetch(path, { ...options, headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || '请求失败');
+      return data;
+    },
+    async loadMeta() {
+      this.meta = await this.api('/api/meta');
+      this.configMaxIncomplete = this.meta.max_incomplete_orders;
+    },
+    async login() {
+      this.errorMsg = '';
+      try {
+        const res = await this.api('/api/auth/login', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(this.loginForm)
+        });
+        this.token = res.token;
+        localStorage.setItem('ow_token', this.token);
+        await this.bootstrap();
+      } catch (e) { this.errorMsg = e.message; }
+    },
+    async logout() {
+      await this.api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+      localStorage.removeItem('ow_token');
+      this.token = ''; this.user = null;
+    },
+    async bootstrap() {
+      try {
+        this.user = await this.api('/api/auth/me');
+        if (this.user.role === 'admin') {
+          this.tab = 'admin_orders';
+          await Promise.all([this.loadOrders(), this.loadTickets(), this.loadAdminData()]);
+        } else {
+          this.tab = 'dashboard';
+          await Promise.all([this.loadDashboard(), this.loadOrders(), this.loadTickets(), this.loadAccountData(), this.loadPendingAnnouncements()]);
+        }
+      } catch (e) {
+        this.logout();
+      }
+    },
+    async loadDashboard() { this.dashboard = await this.api('/api/customer/dashboard'); },
+    async loadOrders() {
+      const qs = new URLSearchParams();
+      if (this.orderFilter.keyword) qs.set('keyword', this.orderFilter.keyword);
+      if (this.orderFilter.status) qs.set('status', this.orderFilter.status);
+      if (this.orderFilter.airline) qs.set('airline', this.orderFilter.airline);
+      this.orders = await this.api(`/api/orders?${qs.toString()}`);
+    },
+    async submitOrder(isDraft) {
+      this.errorMsg = ''; this.notice = '';
+      try {
+        const fd = new FormData();
+        Object.entries(this.orderForm).forEach(([k, v]) => { if (k !== 'file' && v !== null) fd.append(k, v); });
+        fd.append('save_as_draft', isDraft);
+        if (this.orderForm.file) fd.append('attachment', this.orderForm.file);
+        await this.api('/api/orders', { method: 'POST', body: fd });
+        this.notice = '订单已保存';
+        this.showOrderForm = false;
+        this.orderForm = { first_name: '', last_name: '', category: '蓝宝石', departure_date: '', departure_location: '', arrival_location: '', airline: '', file: null };
+        await Promise.all([this.loadOrders(), this.loadDashboard()]);
+      } catch (e) { this.errorMsg = e.message; }
+    },
+    async loadTickets() {
+      const list = await this.api('/api/after-sales');
+      this.tickets = list.map(t => ({ ...t, _refund: 0, _note: '' }));
+    },
+    async submitAfterSales() {
+      this.errorMsg = ''; this.notice = '';
+      try {
+        const fd = new FormData();
+        fd.append('order_id', this.asForm.order_id);
+        fd.append('reason', this.asForm.reason);
+        this.asForm.files.forEach(f => fd.append('files', f));
+        await this.api('/api/after-sales', { method: 'POST', body: fd });
+        this.notice = '售后申请已提交，关联订单状态已更新为【售后中】';
+        this.asForm = { order_id: '', reason: '', files: [] };
+        await Promise.all([this.loadTickets(), this.loadOrders(), this.loadDashboard()]);
+      } catch (e) { this.errorMsg = e.message; }
+    },
+    async loadAccountData() {
+      this.subaccounts = await this.api('/api/account/subaccounts');
+      this.auditLogs = await this.api('/api/account/audit-logs');
+    },
+    async changePassword() {
+      try {
+        await this.api('/api/account/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this.pwdForm) });
+        this.notice = '密码已修改'; this.pwdForm = { old_password: '', new_password: '' };
+        await this.loadAccountData();
+      } catch (e) { this.errorMsg = e.message; }
+    },
+    async createSub() {
+      try {
+        await this.api('/api/account/subaccounts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this.subForm) });
+        this.notice = '子账户已创建'; this.subForm = { username: '', display_name: '', password: '' };
+        await this.loadAccountData();
+      } catch (e) { this.errorMsg = e.message; }
+    },
+    async loadPendingAnnouncements() { this.pendingAnnouncements = await this.api('/api/announcements/pending'); },
+    async ackAnnouncement(id) {
+      await this.api(`/api/announcements/${id}/ack`, { method: 'POST' });
+      this.pendingAnnouncements = this.pendingAnnouncements.filter(a => a.id !== id);
+    },
+    async loadAdminData() {
+      const [c, a, al] = await Promise.all([
+        this.api('/api/admin/customers'),
+        this.api('/api/admin/announcements'),
+        this.api('/api/admin/alerts')
+      ]);
+      this.adminCustomers = c; this.adminAnnouncements = a; this.adminAlerts = al;
+    },
+    async adminChangeOrderStatus(id, status) {
+      await this.api(`/api/orders/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) });
+      this.notice = '订单状态已更新';
+      await this.loadOrders();
+    },
+    async reviewTicket(t, status) {
+      await this.api(`/api/admin/after-sales/${t.id}/review`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status, refund_amount: t._refund || 0, admin_note: t._note || '' })
+      });
+      this.notice = '售后审核已提交';
+      await Promise.all([this.loadTickets(), this.loadOrders(), this.loadAdminData()]);
+    },
+    async saveConfig() {
+      await this.api('/api/admin/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ max_incomplete_orders: this.configMaxIncomplete }) });
+      this.notice = '最大待完善信息订单上限已更新';
+    },
+    async publishAnnouncement() {
+      await this.api('/api/admin/announcements', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...this.annForm, is_active: true, is_mandatory: true }) });
+      this.notice = '强制公告已发布'; this.annForm = { title: '', content: '' };
+      await this.loadAdminData();
+    }
+  }
+}).mount('#app');
+</script>
+</body>
+</html>
