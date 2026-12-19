@@ -380,7 +380,7 @@ class ConfigUpdateReq(BaseModel):
 @app.get("/")
 def serve_index():
     if not os.path.exists(STATIC_INDEX):
-        raise HTTPException(status_code=404, detail="前端页面 static/index.html 未找到")
+        raise HTTPException(status_code=404, detail=f"前端页面未找到: {STATIC_INDEX}")
     return FileResponse(STATIC_INDEX)
 
 
@@ -888,3 +888,13 @@ def admin_list_alerts(admin: User = Depends(require_admin), db: Session = Depend
         }
         for a in alerts
     ]
+
+
+# ==================== 前端兜底路由（必须放在最后） ====================
+@app.get("/{full_path:path}")
+def catch_all(full_path: str):
+    if full_path.startswith("api/") or full_path.startswith("uploads/"):
+        raise HTTPException(status_code=404, detail="Not Found")
+    if os.path.exists(STATIC_INDEX):
+        return FileResponse(STATIC_INDEX)
+    raise HTTPException(status_code=404, detail=f"Not Found: {STATIC_INDEX}")
