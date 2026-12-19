@@ -899,7 +899,6 @@ def admin_delete_customer(cid: int, admin: User = Depends(require_admin), db: Se
     c = db.query(User).filter_by(id=cid, role="customer").first()
     if not c:
         raise HTTPException(status_code=404, detail="客户不存在")
-    # 清理该客户名下子账户、工单、订单、流水与审计日志
     sub_ids = [s.id for s in db.query(User).filter_by(parent_id=cid, role="subaccount").all()]
     all_acc_user_ids = [cid] + sub_ids
     order_ids = [o.id for o in db.query(Order).filter_by(account_id=cid).all()]
