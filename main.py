@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import (
@@ -25,11 +25,19 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
-# ==================== 基础配置 ====================
-DB_URL = "sqlite:///./app.db"
-UPLOAD_DIR = "./uploads"
+# ==================== 基础配置与路径适配 ====================
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+STATIC_INDEX = os.path.join(BASE_DIR, "static", "index.html")
+IS_VERCEL = bool(os.environ.get("VERCEL"))
+
+if IS_VERCEL:
+    DB_URL = "sqlite:////tmp/app.db"
+    UPLOAD_DIR = "/tmp/uploads"
+else:
+    DB_URL = f"sqlite:///{os.path.join(BASE_DIR, 'app.db')}"
+    UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
+
 os.makedirs(UPLOAD_DIR, exist_ok=True)
-os.makedirs("./static", exist_ok=True)
 
 engine = create_engine(DB_URL, connect_args={"check_same_thread": False})
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -56,7 +64,7 @@ ONEWORLD_AIRLINES = [
 ORDER_STATUSES = ["填写中", "待完善信息", "等待出行", "已出行", "售后中", "售后完成"]
 
 
-# ==================== 密码与会话工具 ====================
+# ==================== 密码与序列化工具 ====================
 def hash_password(password: str, salt: Optional[str] = None) -> str:
     salt = salt or secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100000).hex()
@@ -65,7 +73,7 @@ def hash_password(password: str, salt: Optional[str] = None) -> str:
 
 def verify_password(password: str, stored_hash: str) -> bool:
     try:
-        salt, digest = stored_hash.split("$", 1)
+        salt, _ = stored_hash.split("$", 1)
         return secrets.compare_digest(hash_password(password, salt), stored_hash)
     except ValueError:
         return False
@@ -91,7 +99,7 @@ class User(Base):
     username = Column(String(64), unique=True, nullable=False, index=True)
     password_hash = Column(String(256), nullable=False)
     role = Column(String(20), nullable=False, default="customer")  # admin / customer / subaccount
-    parent_id = Column(Integer, ForeignKey("users.id"), nullable=True)  # 子账户指向主账户
+    parent_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     display_name = Column(String(100), default="")
     tier_level = Column(String(50), default="标准会员")
     balance = Column(Float, default=0.0)
@@ -118,8 +126,8 @@ class Order(Base):
     __tablename__ = "orders"
     id = Column(Integer, primary_key=True, index=True)
     order_no = Column(String(64), unique=True, nullable=False, index=True)
-    account_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)  # 归属主账户
-    created_by_id = Column(Integer, ForeignKey("users.id"), nullable=False)  # 实际创建人
+    account_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    created_by_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     first_name = Column(String(80), nullable=False)
     last_name = Column(String(80), nullable=False)
     category = Column(String(20), nullable=False)  # 蓝宝石 / 绿宝石
@@ -142,7 +150,7 @@ class AfterSalesTicket(Base):
     account_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     created_by_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     reason = Column(Text, nullable=False)
-    attachment_paths = Column(Text, default="[]")  # JSON 数组
+    attachment_paths = Column(Text, default="[]")
     status = Column(String(32), default="待审核")  # 待审核 / 已通过 / 已驳回
     refund_amount = Column(Float, default=0.0)
     admin_note = Column(Text, default="")
@@ -318,7 +326,8 @@ def save_upload_file(upload: UploadFile) -> str:
 
 # ==================== FastAPI 实例与静态托管 ====================
 app = FastAPI(title="寰宇一家客户订单与售后管理系统", version="1.0.0")
-app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
+if os.path.isdir(UPLOAD_DIR):
+    app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
 
 
 # ==================== 请求 Schema ====================
@@ -336,12 +345,6 @@ class SubAccountCreateReq(BaseModel):
     username: str
     password: str
     display_name: Optional[str] = ""
-
-
-class SubAccountUpdateReq(BaseModel):
-    is_active: Optional[bool] = None
-    password: Optional[str] = None
-    display_name: Optional[str] = None
 
 
 class OrderUpdateReq(BaseModel):
@@ -373,27 +376,12 @@ class ConfigUpdateReq(BaseModel):
     max_incomplete_orders: int = Field(..., ge=1, le=100)
 
 
-class AdminCustomerCreateReq(BaseModel):
-    username: str
-    password: str
-    display_name: str = ""
-    tier_level: str = "标准会员"
-    balance: float = 0.0
-
-
-class AdminCustomerUpdateReq(BaseModel):
-    display_name: Optional[str] = None
-    tier_level: Optional[str] = None
-    balance: Optional[float] = None
-    is_active: Optional[bool] = None
-    password: Optional[str] = None
-    extra_data: Optional[Dict[str, Any]] = None
-
-
 # ==================== 路由：首页与元数据 ====================
 @app.get("/")
 def serve_index():
-    return FileResponse("./static/index.html")
+    if not os.path.exists(STATIC_INDEX):
+        raise HTTPException(status_code=404, detail="前端页面 static/index.html 未找到")
+    return FileResponse(STATIC_INDEX)
 
 
 @app.get("/api/meta")
@@ -583,7 +571,6 @@ def list_orders(
     status: Optional[str] = Query(default=None),
     airline: Optional[str] = Query(default=None),
     keyword: Optional[str] = Query(default=None),
-    departure_date: Optional[str] = Query(default=None),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -594,8 +581,6 @@ def list_orders(
         q = q.filter(Order.status == status)
     if airline:
         q = q.filter(Order.airline == airline)
-    if departure_date:
-        q = q.filter(Order.departure_date == departure_date)
     if keyword:
         kw = f"%{keyword.strip()}%"
         q = q.filter(
@@ -693,12 +678,8 @@ def update_order(order_id: int, req: OrderUpdateReq, user: User = Depends(get_cu
         merged.update(req.extra_data)
         o.extra_data = to_json(merged)
 
-    if req.status is not None:
-        if user.role == "admin":
-            o.status = req.status
-        else:
-            is_complete = all([o.departure_date, o.departure_location, o.arrival_location, o.airline])
-            o.status = "等待出行" if is_complete else "待完善信息"
+    if req.status is not None and user.role == "admin":
+        o.status = req.status
     elif user.role != "admin" and o.status in ("填写中", "待完善信息"):
         if all([o.departure_date, o.departure_location, o.arrival_location, o.airline]):
             o.status = "等待出行"
@@ -799,25 +780,6 @@ def create_subaccount(req: SubAccountCreateReq, user: User = Depends(get_current
     return {"message": "子账户创建成功", "id": sub.id}
 
 
-@app.put("/api/account/subaccounts/{sub_id}")
-def update_subaccount(sub_id: int, req: SubAccountUpdateReq, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    sub = db.query(User).filter_by(id=sub_id, role="subaccount").first()
-    if not sub:
-        raise HTTPException(status_code=404, detail="子账户不存在")
-    if user.role != "admin" and sub.parent_id != user.id:
-        record_security_alert(db, user, f"PUT /api/account/subaccounts/{sub_id}", f"用户 [{user.username}] 越权尝试修改子账户 #{sub_id}")
-        raise HTTPException(status_code=403, detail="无权操作该子账户")
-    if req.is_active is not None:
-        sub.is_active = req.is_active
-    if req.display_name is not None:
-        sub.display_name = req.display_name
-    if req.password:
-        sub.password_hash = hash_password(req.password)
-    db.commit()
-    log_audit(db, user, "修改子账户", f"更新子账户 {sub.username}")
-    return {"message": "已更新"}
-
-
 @app.get("/api/account/audit-logs")
 def get_audit_logs(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     acc_id = get_account_id(user)
@@ -850,46 +812,6 @@ def admin_list_customers(admin: User = Depends(require_admin), db: Session = Dep
         }
         for c in customers
     ]
-
-
-@app.post("/api/admin/customers")
-def admin_create_customer(req: AdminCustomerCreateReq, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
-    if db.query(User).filter_by(username=req.username.strip()).first():
-        raise HTTPException(status_code=400, detail="用户名已存在")
-    c = User(
-        username=req.username.strip(),
-        password_hash=hash_password(req.password),
-        role="customer",
-        display_name=req.display_name or req.username.strip(),
-        tier_level=req.tier_level,
-        balance=req.balance,
-    )
-    db.add(c)
-    db.commit()
-    return {"message": "客户创建成功", "id": c.id}
-
-
-@app.put("/api/admin/customers/{cid}")
-def admin_update_customer(cid: int, req: AdminCustomerUpdateReq, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
-    c = db.query(User).filter_by(id=cid, role="customer").first()
-    if not c:
-        raise HTTPException(status_code=404, detail="客户不存在")
-    if req.display_name is not None:
-        c.display_name = req.display_name
-    if req.tier_level is not None:
-        c.tier_level = req.tier_level
-    if req.balance is not None:
-        c.balance = req.balance
-    if req.is_active is not None:
-        c.is_active = req.is_active
-    if req.password:
-        c.password_hash = hash_password(req.password)
-    if req.extra_data is not None:
-        merged = from_json(c.extra_data)
-        merged.update(req.extra_data)
-        c.extra_data = to_json(merged)
-    db.commit()
-    return {"message": "客户信息已更新"}
 
 
 @app.post("/api/admin/after-sales/{ticket_id}/review")
