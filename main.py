@@ -856,6 +856,10 @@ def customer_dashboard(user: User = Depends(get_current_user), db: Session = Dep
         "tier_level": account.tier_level if account else "标准会员",
         "contact_person": (account.contact_person if account else "") or "",
         "balance": round((account.balance if account else 0.0) or 0.0, 2),
+        "default_prices": {
+            "蓝宝石": round(get_float_config(db, "price_sapphire", 0.0), 2),
+            "绿宝石": round(get_float_config(db, "price_emerald", 0.0), 2),
+        },
         "prices": get_effective_prices(account or user, db),
         "upcoming_flights": upcoming_flights,
         "pending_items": pending_items,
