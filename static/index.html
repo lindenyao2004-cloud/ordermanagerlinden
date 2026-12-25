@@ -2203,18 +2203,22 @@
       <div class="flex items-center justify-between border-b border-[#eef1f3] pb-3">
         <div>
           <h3 class="text-lg font-semibold text-[#12191e]">调整客户余额</h3>
-          <div class="text-xs text-[#76838c] mt-0.5">{{ adjustCust.display_name || adjustCust.username }}（当前 ¥{{ adjustCust.balance }}）</div>
+          <div class="text-xs text-[#76838c] mt-0.5">{{ adjustCust.display_name || adjustCust.username }}（当前余额 ¥{{ adjustCust.balance }} · 最大待清账 ¥{{ adjustCust.credit_limit || 0 }}）</div>
         </div>
         <button type="button" @click="adjustCust = null" class="text-[#76838c] hover:text-[#12191e] text-2xl leading-none px-2">×</button>
       </div>
       <div>
         <label class="block text-xs text-[#55626b] mb-1">调整金额（正数充值，负数扣款）</label>
         <input v-model.number="adjustForm.amount" type="number" step="0.01" required placeholder="例如 500 或 -200" class="field tabular" />
+        <div v-if="adjustForm.amount !== '' && !isNaN(Number(adjustForm.amount)) && Number(adjustForm.amount) !== 0" class="mt-1.5 text-xs tabular text-[#55626b]">
+          调整后预计余额：<span class="font-semibold" :class="(Number(adjustCust.balance || 0) + Number(adjustForm.amount)) < 0 ? 'text-[#b42318]' : 'text-[#166534]'">¥{{ (Number(adjustCust.balance || 0) + Number(adjustForm.amount)).toFixed(2) }}</span>
+        </div>
       </div>
       <div>
-        <label class="block text-xs text-[#55626b] mb-1">备注说明（可选）</label>
+        <label class="block text-xs text-[#55626b] mb-1">变动原因 / 备注说明（可选，非金额）</label>
         <input v-model="adjustForm.reason" placeholder="例如 微信转账充值 / 补差价" class="field" />
       </div>
+      <div class="text-[11px] text-[#76838c]">提示：如需修改「最大待清账（可欠款额度）」，请点击该客户的「编辑 / 改密」。</div>
       <div class="flex flex-col-reverse sm:flex-row justify-end gap-2">
         <button type="button" @click="adjustCust = null" class="btn btn-soft w-full sm:w-auto">取消</button>
         <button type="submit" :disabled="uploadState.active" class="btn btn-success w-full sm:w-auto">确认调整</button>
@@ -2408,10 +2412,21 @@ createApp({
       this._cooldownMap[key] = now;
       return null;
     },
+    clearGetCooldowns() {
+      if (!this._cooldownMap) return;
+      Object.keys(this._cooldownMap).forEach(k => {
+        if (k.startsWith('GET|')) delete this._cooldownMap[k];
+      });
+    },
     async api(path, options = {}) {
       const method = (options.method || 'GET').toUpperCase();
-      const cdErr = this.checkRequestCooldown(method, path, false);
-      if (cdErr) throw cdErr;
+      if (!options.skipCooldown) {
+        const cdErr = this.checkRequestCooldown(method, path, false);
+        if (cdErr) throw cdErr;
+      }
+      if (method === 'GET') {
+        this._getSeq = (this._getSeq || 0) + 1;
+      }
       const headers = options.headers || {};
       if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
       const trackLoading = !options.silent;
@@ -2467,8 +2482,13 @@ createApp({
       this.errorMsg = '';
       this.notice = '';
       this.uploadState = { active: true, label, progress: 65, hasProgress: false };
+      const getSeqBefore = this._getSeq || 0;
       try {
         const res = await fn();
+        if (this.token && this.user && (this._getSeq || 0) === getSeqBefore) {
+          this.clearGetCooldowns();
+          await this.refreshTab(this.tab);
+        }
         this.notice = '资料已更新';
         return res;
       } catch (e) {
@@ -2829,7 +2849,8 @@ createApp({
         this.orderForm = { first_name: '', last_name: '', category: '蓝宝石', departure_date: '', departure_location: '', arrival_location: '', airline: '', file: null };
         this.orderFileMeta = '';
         if (this.$refs.orderFileInput) this.$refs.orderFileInput.value = '';
-        await Promise.all([this.loadOrders(), this.loadAllOrders(), this.loadDashboard(), this.loadBalanceLogs()]);
+        this.clearGetCooldowns();
+        await Promise.all([this.refreshUser(), this.refreshTab(this.tab)]);
       } catch (e) { this.errorMsg = e.message; }
     },
     async loadTickets(page = null) {
@@ -2859,7 +2880,8 @@ createApp({
         this.notice = '资料已更新，关联订单状态已更新为【售后中】';
         this.asForm = { order_id: '', reason: '', files: [] };
         if (this.$refs.asFileInput) this.$refs.asFileInput.value = '';
-        await Promise.all([this.loadTickets(1), this.loadOrders(1), this.loadAllOrders(), this.loadDashboard()]);
+        this.clearGetCooldowns();
+        await Promise.all([this.refreshUser(), this.refreshTab(this.tab)]);
       } catch (e) { this.errorMsg = e.message; }
     },
     async loadAccountData() {
@@ -2982,6 +3004,7 @@ createApp({
     async ackAnnouncement(id) {
       await this.api(`/api/announcements/${id}/ack`, { method: 'POST' });
       this.pendingAnnouncements = this.pendingAnnouncements.filter(a => a.id !== id);
+      this.clearGetCooldowns();
       await this.loadAnnouncementHistory();
     },
     async loadAdminData() {
