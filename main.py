@@ -87,7 +87,7 @@ ONEWORLD_AIRLINES = [
     "SriLankan Airlines (UL)",
 ]
 
-ORDER_STATUSES = ["填写中", "待完善信息", "等待出行", "已出行", "售后中", "售后完成"]
+ORDER_STATUSES = ["填写中", "待完善信息", "待发卡，请联系对接人", "等待出行", "已出行", "售后中", "售后完成"]
 
 
 # ==================== 密码与无状态签名令牌工具 ====================
@@ -178,8 +178,9 @@ class Order(Base):
     departure_location = Column(String(100), default="")
     arrival_location = Column(String(100), default="")
     airline = Column(String(100), default="")
+    frequent_flyer_no = Column(String(100), default="")
     attachment_path = Column(String(256), default="")
-    status = Column(String(32), nullable=False, default="待完善信息")
+    status = Column(String(64), nullable=False, default="待完善信息")
     extra_data = Column(Text, default="{}")
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -260,12 +261,17 @@ Base.metadata.create_all(bind=engine)
 
 def ensure_schema_migrations():
     inspector = inspect(engine)
-    if "users" not in inspector.get_table_names():
-        return
-    cols = {col["name"] for col in inspector.get_columns("users")}
-    if "contact_person" not in cols:
-        with engine.begin() as conn:
-            conn.execute(text("ALTER TABLE users ADD COLUMN contact_person VARCHAR(100) DEFAULT ''"))
+    table_names = set(inspector.get_table_names())
+    if "users" in table_names:
+        user_cols = {col["name"] for col in inspector.get_columns("users")}
+        if "contact_person" not in user_cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE users ADD COLUMN contact_person VARCHAR(100) DEFAULT ''"))
+    if "orders" in table_names:
+        order_cols = {col["name"] for col in inspector.get_columns("orders")}
+        if "frequent_flyer_no" not in order_cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE orders ADD COLUMN frequent_flyer_no VARCHAR(100) DEFAULT ''"))
 
 
 ensure_schema_migrations()
@@ -417,6 +423,7 @@ class OrderUpdateReq(BaseModel):
     departure_location: Optional[str] = None
     arrival_location: Optional[str] = None
     airline: Optional[str] = None
+    frequent_flyer_no: Optional[str] = None
     status: Optional[str] = None
     extra_data: Optional[Dict[str, Any]] = None
 
@@ -604,6 +611,7 @@ def customer_dashboard(user: User = Depends(get_current_user), db: Session = Dep
             "last_name": o.last_name,
             "category": o.category,
             "airline": o.airline,
+            "frequent_flyer_no": o.frequent_flyer_no or "",
             "departure_location": o.departure_location,
             "arrival_location": o.arrival_location,
             "departure_date": o.departure_date,
@@ -693,6 +701,7 @@ def serialize_order(o: Order):
         "departure_location": o.departure_location,
         "arrival_location": o.arrival_location,
         "airline": o.airline,
+        "frequent_flyer_no": o.frequent_flyer_no or "",
         "attachment_path": o.attachment_path,
         "status": o.status,
         "extra_data": from_json(o.extra_data),
@@ -722,6 +731,7 @@ def list_orders(
             (Order.order_no.like(kw))
             | (Order.first_name.like(kw))
             | (Order.last_name.like(kw))
+            | (Order.frequent_flyer_no.like(kw))
             | (Order.departure_location.like(kw))
             | (Order.arrival_location.like(kw))
         )
@@ -807,6 +817,11 @@ def update_order(order_id: int, req: OrderUpdateReq, user: User = Depends(get_cu
         val = getattr(req, field)
         if val is not None:
             setattr(o, field, val.strip())
+
+    if req.frequent_flyer_no is not None:
+        if user.role != "admin":
+            raise HTTPException(status_code=403, detail="常旅客卡号仅支持由管理员修改")
+        o.frequent_flyer_no = req.frequent_flyer_no.strip()
 
     if req.extra_data is not None:
         merged = from_json(o.extra_data)

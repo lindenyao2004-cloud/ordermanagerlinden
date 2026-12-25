@@ -191,7 +191,7 @@
           </div>
         </form>
         <div class="bg-white p-4 rounded-xl shadow-sm border flex flex-wrap gap-3">
-          <input v-model="orderFilter.keyword" placeholder="搜索单号/姓名/地点" class="border rounded-lg px-3 py-1.5 text-sm" />
+          <input v-model="orderFilter.keyword" placeholder="搜索单号/姓名/卡号/地点" class="border rounded-lg px-3 py-1.5 text-sm" />
           <select v-model="orderFilter.status" class="border rounded-lg px-3 py-1.5 text-sm">
             <option value="">全部状态</option>
             <option v-for="s in meta.order_statuses" :key="s" :value="s">{{ s }}</option>
@@ -205,7 +205,7 @@
         <div class="bg-white rounded-xl shadow-sm border overflow-x-auto">
           <table class="w-full text-sm text-left">
             <thead class="bg-slate-50 border-b text-slate-600">
-              <tr><th class="p-3">订单号</th><th class="p-3">姓名</th><th class="p-3">类别</th><th class="p-3">航司</th><th class="p-3">行程</th><th class="p-3">日期</th><th class="p-3">状态</th><th class="p-3">行程单/机票截图</th></tr>
+              <tr><th class="p-3">订单号</th><th class="p-3">姓名</th><th class="p-3">类别</th><th class="p-3">航司</th><th class="p-3">常旅客卡号</th><th class="p-3">行程</th><th class="p-3">日期</th><th class="p-3">状态</th><th class="p-3">行程单/机票截图</th></tr>
             </thead>
             <tbody>
               <tr v-for="o in orders" :key="o.id" class="border-b hover:bg-slate-50">
@@ -213,9 +213,10 @@
                 <td class="p-3">{{ o.first_name }} {{ o.last_name }}</td>
                 <td class="p-3">{{ o.category }}</td>
                 <td class="p-3">{{ o.airline || '-' }}</td>
+                <td class="p-3 font-mono text-xs">{{ o.frequent_flyer_no || '-' }}</td>
                 <td class="p-3">{{ o.departure_location || '-' }} → {{ o.arrival_location || '-' }}</td>
                 <td class="p-3">{{ o.departure_date || '-' }}</td>
-                <td class="p-3"><span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 text-xs">{{ o.status }}</span></td>
+                <td class="p-3"><span class="px-2 py-0.5 rounded text-xs" :class="o.status === '待发卡，请联系对接人' ? 'bg-amber-100 text-amber-800 font-medium' : 'bg-indigo-50 text-indigo-700'">{{ o.status }}</span></td>
                 <td class="p-3"><a v-if="o.attachment_path" :href="o.attachment_path" target="_blank" class="text-indigo-600 underline text-xs">查看</a><span v-else>-</span></td>
               </tr>
             </tbody>
@@ -251,7 +252,8 @@
                 <div><span class="text-slate-500">订单类别：</span>{{ selectedAfterSalesOrder.category }}</div>
                 <div><span class="text-slate-500">起飞日期：</span>{{ selectedAfterSalesOrder.departure_date || '未填写' }}</div>
                 <div><span class="text-slate-500">航空公司：</span>{{ selectedAfterSalesOrder.airline || '未填写' }}</div>
-                <div><span class="text-slate-500">起降行程：</span>{{ selectedAfterSalesOrder.departure_location || '-' }} → {{ selectedAfterSalesOrder.arrival_location || '-' }}</div>
+                <div><span class="text-slate-500">常旅客卡号：</span><span class="font-mono text-xs">{{ selectedAfterSalesOrder.frequent_flyer_no || '未填写' }}</span></div>
+                <div class="sm:col-span-2"><span class="text-slate-500">起降行程：</span>{{ selectedAfterSalesOrder.departure_location || '-' }} → {{ selectedAfterSalesOrder.arrival_location || '-' }}</div>
                 <div class="sm:col-span-2">
                   <span class="text-slate-500">行程单/机票截图：</span>
                   <a v-if="selectedAfterSalesOrder.attachment_path" :href="selectedAfterSalesOrder.attachment_path" target="_blank" class="text-indigo-600 underline text-xs">查看已上传截图</a>
@@ -386,14 +388,22 @@
         <h2 class="text-xl font-bold">全量订单管理</h2>
         <div class="bg-white rounded-xl shadow-sm border overflow-x-auto">
           <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 border-b"><tr><th class="p-3">订单号</th><th class="p-3">归属客户ID</th><th class="p-3">姓名</th><th class="p-3">类别</th><th class="p-3">当前状态</th><th class="p-3">修改状态</th></tr></thead>
+            <thead class="bg-slate-50 border-b"><tr><th class="p-3">订单号</th><th class="p-3">归属客户ID</th><th class="p-3">姓名</th><th class="p-3">类别</th><th class="p-3">常旅客卡号</th><th class="p-3">当前状态</th><th class="p-3">修改状态</th></tr></thead>
             <tbody>
               <tr v-for="o in orders" :key="o.id" class="border-b">
                 <td class="p-3 font-mono text-xs">{{ o.order_no }}</td>
                 <td class="p-3">#{{ o.account_id }}</td>
                 <td class="p-3">{{ o.first_name }} {{ o.last_name }}</td>
                 <td class="p-3">{{ o.category }}</td>
-                <td class="p-3">{{ o.status }}</td>
+                <td class="p-3">
+                  <div class="flex items-center gap-1.5">
+                    <input v-model="o._ffn" placeholder="输入常旅客卡号" class="border rounded px-2 py-1 text-xs font-mono w-36" />
+                    <button @click="adminSaveOrderFFN(o)" class="bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1 rounded text-xs shrink-0">保存</button>
+                  </div>
+                </td>
+                <td class="p-3">
+                  <span class="px-2 py-0.5 rounded text-xs" :class="o.status === '待发卡，请联系对接人' ? 'bg-amber-100 text-amber-800 font-medium' : 'bg-indigo-50 text-indigo-700'">{{ o.status }}</span>
+                </td>
                 <td class="p-3">
                   <select :value="o.status" @change="e => adminChangeOrderStatus(o.id, e.target.value)" class="border rounded px-2 py-1 text-xs">
                     <option v-for="s in meta.order_statuses" :key="s" :value="s">{{ s }}</option>
@@ -662,7 +672,8 @@ createApp({
       if (this.orderFilter.keyword) qs.set('keyword', this.orderFilter.keyword);
       if (this.orderFilter.status) qs.set('status', this.orderFilter.status);
       if (this.orderFilter.airline) qs.set('airline', this.orderFilter.airline);
-      this.orders = await this.api(`/api/orders?${qs.toString()}`);
+      const list = await this.api(`/api/orders?${qs.toString()}`);
+      this.orders = list.map(o => ({ ...o, _ffn: o.frequent_flyer_no || '' }));
     },
     async loadAllOrders() {
       this.allOrders = await this.api('/api/orders');
@@ -997,6 +1008,17 @@ createApp({
       await this.api(`/api/orders/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) });
       this.notice = '订单状态已更新';
       await this.loadOrders();
+    },
+    async adminSaveOrderFFN(o) {
+      this.errorMsg = ''; this.notice = '';
+      try {
+        await this.api(`/api/orders/${o.id}`, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ frequent_flyer_no: (o._ffn || '').trim() })
+        });
+        o.frequent_flyer_no = (o._ffn || '').trim();
+        this.notice = `订单 ${o.order_no} 的常旅客卡号已保存`;
+      } catch (e) { this.errorMsg = e.message; }
     },
     async reviewTicket(t, status) {
       await this.api(`/api/admin/after-sales/${t.id}/review`, {
