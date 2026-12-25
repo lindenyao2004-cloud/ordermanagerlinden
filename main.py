@@ -1051,12 +1051,29 @@ def serialize_order(o: Order, is_admin: bool = False):
     return data
 
 
+def paginate_list(items: list, page: int, page_size: int = 20) -> dict:
+    ps = max(1, min(int(page_size or 20), 20))
+    total = len(items)
+    total_pages = max(1, (total + ps - 1) // ps)
+    p = max(1, min(int(page or 1), total_pages))
+    start = (p - 1) * ps
+    return {
+        "items": items[start : start + ps],
+        "total": total,
+        "page": p,
+        "page_size": ps,
+        "total_pages": total_pages,
+    }
+
+
 @app.get("/api/orders")
 def list_orders(
     status: Optional[str] = Query(default=None),
     airline: Optional[str] = Query(default=None),
     keyword: Optional[str] = Query(default=None),
     archived: Optional[str] = Query(default=None),
+    page: Optional[int] = Query(default=None, ge=1),
+    page_size: int = Query(default=20, ge=1, le=20),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -1077,20 +1094,24 @@ def list_orders(
             | (Order.departure_location.like(kw))
             | (Order.arrival_location.like(kw))
         )
-    items = [serialize_order(o, is_admin=(user.role == "admin")) for o in q.order_by(Order.created_at.desc()).all()]
+    raw_orders = q.order_by(Order.created_at.desc()).all()
     if user.role == "admin":
         if archived == "true":
-            items = [i for i in items if i["is_archived"] or i["admin_archived"] or i["is_hidden"]]
+            raw_orders = [o for o in raw_orders if (lambda ex: ex.get("is_archived") or ex.get("admin_archived") or ex.get("is_hidden"))(from_json(o.extra_data))]
         elif archived == "false":
-            items = [i for i in items if not (i["is_archived"] or i["admin_archived"] or i["is_hidden"])]
+            raw_orders = [o for o in raw_orders if not (lambda ex: ex.get("is_archived") or ex.get("admin_archived") or ex.get("is_hidden"))(from_json(o.extra_data))]
     else:
         # 隐藏订单对客户完全不可见；管理员归档不影响客户
-        items = [i for i in items if not i["is_hidden"]]
+        raw_orders = [o for o in raw_orders if not from_json(o.extra_data).get("is_hidden")]
         if archived == "true":
-            items = [i for i in items if i["is_archived"]]
+            raw_orders = [o for o in raw_orders if from_json(o.extra_data).get("is_archived")]
         elif archived == "false":
-            items = [i for i in items if not i["is_archived"]]
-    return items
+            raw_orders = [o for o in raw_orders if not from_json(o.extra_data).get("is_archived")]
+    if page is not None:
+        pg = paginate_list(raw_orders, page, page_size)
+        pg["items"] = [serialize_order(o, is_admin=(user.role == "admin")) for o in pg["items"]]
+        return pg
+    return [serialize_order(o, is_admin=(user.role == "admin")) for o in raw_orders]
 
 
 @app.get("/api/orders/{order_id}")
@@ -1429,7 +1450,12 @@ def serialize_ticket(t: AfterSalesTicket, order: Optional[Order] = None):
 
 
 @app.get("/api/after-sales")
-def list_after_sales(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def list_after_sales(
+    page: Optional[int] = Query(default=None, ge=1),
+    page_size: int = Query(default=20, ge=1, le=20),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     q = db.query(AfterSalesTicket)
     if user.role != "admin":
         q = q.filter(AfterSalesTicket.account_id == get_account_id(user))
@@ -1443,6 +1469,10 @@ def list_after_sales(user: User = Depends(get_current_user), db: Session = Depen
             t for t in tickets
             if t.order_id not in orders_map or not from_json(orders_map[t.order_id].extra_data).get("is_hidden")
         ]
+    if page is not None:
+        pg = paginate_list(tickets, page, page_size)
+        pg["items"] = [serialize_ticket(t, orders_map.get(t.order_id)) for t in pg["items"]]
+        return pg
     return [serialize_ticket(t, orders_map.get(t.order_id)) for t in tickets]
 
 
@@ -1557,6 +1587,8 @@ def serialize_balance_log(b: BalanceLog):
 @app.get("/api/account/balance-logs")
 def get_account_balance_logs(
     keyword: Optional[str] = Query(default=None),
+    page: Optional[int] = Query(default=None, ge=1),
+    page_size: int = Query(default=20, ge=1, le=20),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -1564,6 +1596,13 @@ def get_account_balance_logs(
     q = db.query(BalanceLog).filter(BalanceLog.account_id == acc_id)
     if keyword and keyword.strip():
         q = q.filter(BalanceLog.reason.contains(keyword.strip()))
+    if page is not None:
+        ps = max(1, min(int(page_size or 20), 20))
+        total = q.count()
+        total_pages = max(1, (total + ps - 1) // ps)
+        p = max(1, min(int(page or 1), total_pages))
+        logs = q.order_by(BalanceLog.created_at.desc(), BalanceLog.id.desc()).offset((p - 1) * ps).limit(ps).all()
+        return {"items": [serialize_balance_log(b) for b in logs], "total": total, "page": p, "page_size": ps, "total_pages": total_pages}
     logs = q.order_by(BalanceLog.created_at.desc(), BalanceLog.id.desc()).limit(200).all()
     return [serialize_balance_log(b) for b in logs]
 
@@ -1685,6 +1724,8 @@ def admin_adjust_balance(cid: int, req: AdminBalanceAdjustReq, admin: User = Dep
 def admin_customer_balance_logs(
     cid: int,
     keyword: Optional[str] = Query(default=None),
+    page: Optional[int] = Query(default=None, ge=1),
+    page_size: int = Query(default=20, ge=1, le=20),
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
@@ -1694,6 +1735,13 @@ def admin_customer_balance_logs(
     q = db.query(BalanceLog).filter(BalanceLog.account_id == cid)
     if keyword and keyword.strip():
         q = q.filter(BalanceLog.reason.contains(keyword.strip()))
+    if page is not None:
+        ps = max(1, min(int(page_size or 20), 20))
+        total = q.count()
+        total_pages = max(1, (total + ps - 1) // ps)
+        p = max(1, min(int(page or 1), total_pages))
+        logs = q.order_by(BalanceLog.created_at.desc(), BalanceLog.id.desc()).offset((p - 1) * ps).limit(ps).all()
+        return {"items": [serialize_balance_log(b) for b in logs], "total": total, "page": p, "page_size": ps, "total_pages": total_pages}
     logs = q.order_by(BalanceLog.created_at.desc(), BalanceLog.id.desc()).limit(200).all()
     return [serialize_balance_log(b) for b in logs]
 
@@ -1804,6 +1852,8 @@ def admin_list_audit_logs(
     account_id: Optional[int] = None,
     action: Optional[str] = None,
     keyword: Optional[str] = None,
+    page: Optional[int] = Query(default=None, ge=1),
+    page_size: int = Query(default=20, ge=1, le=20),
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
@@ -1819,10 +1869,9 @@ def admin_list_audit_logs(
             | (AuditLog.operator_username.contains(kw))
             | (AuditLog.action.contains(kw))
         )
-    logs = q.order_by(AuditLog.created_at.desc()).limit(200).all()
     users = {u.id: u for u in db.query(User).all()}
-    return [
-        {
+    def _ser(l):
+        return {
             "id": l.id,
             "account_id": l.account_id,
             "account_username": users[l.account_id].username if l.account_id in users else f"#{l.account_id}",
@@ -1832,8 +1881,15 @@ def admin_list_audit_logs(
             "detail": l.detail,
             "created_at": l.created_at.isoformat(),
         }
-        for l in logs
-    ]
+    if page is not None:
+        ps = max(1, min(int(page_size or 20), 20))
+        total = q.count()
+        total_pages = max(1, (total + ps - 1) // ps)
+        p = max(1, min(int(page or 1), total_pages))
+        logs = q.order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).offset((p - 1) * ps).limit(ps).all()
+        return {"items": [_ser(l) for l in logs], "total": total, "page": p, "page_size": ps, "total_pages": total_pages}
+    logs = q.order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(200).all()
+    return [_ser(l) for l in logs]
 
 
 @app.get("/api/admin/announcements")
@@ -1911,10 +1967,15 @@ def admin_update_config(req: ConfigUpdateReq, admin: User = Depends(require_admi
 
 
 @app.get("/api/admin/alerts")
-def admin_list_alerts(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
-    alerts = db.query(SecurityAlert).order_by(SecurityAlert.created_at.desc()).limit(200).all()
-    return [
-        {
+def admin_list_alerts(
+    page: Optional[int] = Query(default=None, ge=1),
+    page_size: int = Query(default=20, ge=1, le=20),
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    q = db.query(SecurityAlert)
+    def _ser(a):
+        return {
             "id": a.id,
             "username": a.username,
             "target_resource": a.target_resource,
@@ -1922,8 +1983,15 @@ def admin_list_alerts(admin: User = Depends(require_admin), db: Session = Depend
             "is_read": a.is_read,
             "created_at": a.created_at.isoformat(),
         }
-        for a in alerts
-    ]
+    if page is not None:
+        ps = max(1, min(int(page_size or 20), 20))
+        total = q.count()
+        total_pages = max(1, (total + ps - 1) // ps)
+        p = max(1, min(int(page or 1), total_pages))
+        alerts = q.order_by(SecurityAlert.created_at.desc(), SecurityAlert.id.desc()).offset((p - 1) * ps).limit(ps).all()
+        return {"items": [_ser(a) for a in alerts], "total": total, "page": p, "page_size": ps, "total_pages": total_pages}
+    alerts = q.order_by(SecurityAlert.created_at.desc(), SecurityAlert.id.desc()).limit(200).all()
+    return [_ser(a) for a in alerts]
 
 
 # ==================== 前端兜底路由（必须放在最后） ====================

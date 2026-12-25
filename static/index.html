@@ -651,7 +651,7 @@
               <option value="">全部航司</option>
               <option v-for="a in meta.airlines" :key="a" :value="a">{{ a }}</option>
             </select>
-            <button @click="loadOrders" class="btn btn-dark w-full">筛选</button>
+            <button @click="loadOrders(1)" class="btn btn-dark w-full">筛选</button>
           </div>
 
           <!-- 订单列表 -->
@@ -728,6 +728,14 @@
                 </table>
               </div>
             </template>
+
+            <div v-if="pages.orders.total > 0" class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-[#eef1f3] bg-[#fafbfb] text-xs text-[#55626b]">
+              <span class="tabular">共 {{ pages.orders.total }} 条 · 第 {{ pages.orders.page }} / {{ pages.orders.total_pages }} 页（每页 20 条）</span>
+              <div class="flex items-center gap-2">
+                <button type="button" :disabled="pages.orders.page <= 1" @click="loadOrders(pages.orders.page - 1)" class="btn btn-soft btn-sm disabled:opacity-40">上一页</button>
+                <button type="button" :disabled="pages.orders.page >= pages.orders.total_pages" @click="loadOrders(pages.orders.page + 1)" class="btn btn-soft btn-sm disabled:opacity-40">下一页</button>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -795,6 +803,14 @@
                 </table>
               </div>
             </template>
+
+            <div v-if="pages.archive.total > 0" class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-[#eef1f3] bg-[#fafbfb] text-xs text-[#55626b]">
+              <span class="tabular">共 {{ pages.archive.total }} 条 · 第 {{ pages.archive.page }} / {{ pages.archive.total_pages }} 页（每页 20 条）</span>
+              <div class="flex items-center gap-2">
+                <button type="button" :disabled="pages.archive.page <= 1" @click="loadArchivedOrders(pages.archive.page - 1)" class="btn btn-soft btn-sm disabled:opacity-40">上一页</button>
+                <button type="button" :disabled="pages.archive.page >= pages.archive.total_pages" @click="loadArchivedOrders(pages.archive.page + 1)" class="btn btn-soft btn-sm disabled:opacity-40">下一页</button>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -937,6 +953,14 @@
                 </table>
               </div>
             </template>
+
+            <div v-if="pages.tickets.total > 0" class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-[#eef1f3] bg-[#fafbfb] text-xs text-[#55626b]">
+              <span class="tabular">共 {{ pages.tickets.total }} 条 · 第 {{ pages.tickets.page }} / {{ pages.tickets.total_pages }} 页（每页 20 条）</span>
+              <div class="flex items-center gap-2">
+                <button type="button" :disabled="pages.tickets.page <= 1" @click="loadTickets(pages.tickets.page - 1)" class="btn btn-soft btn-sm disabled:opacity-40">上一页</button>
+                <button type="button" :disabled="pages.tickets.page >= pages.tickets.total_pages" @click="loadTickets(pages.tickets.page + 1)" class="btn btn-soft btn-sm disabled:opacity-40">下一页</button>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -1017,8 +1041,8 @@
                 <p class="text-xs text-[#76838c] mt-0.5">查询下单扣款、售后退款及余额调整记录</p>
               </div>
               <div class="flex items-center gap-2">
-                <input v-model="balanceLogKeyword" @keyup.enter="loadBalanceLogs" placeholder="搜索原因/单号" class="field !py-1.5 text-sm sm:w-44" />
-                <button @click="loadBalanceLogs" class="btn btn-dark btn-sm shrink-0">查询</button>
+                <input v-model="balanceLogKeyword" @keyup.enter="loadBalanceLogs(1)" placeholder="搜索原因/单号" class="field !py-1.5 text-sm sm:w-44" />
+                <button @click="loadBalanceLogs(1)" class="btn btn-dark btn-sm shrink-0">查询</button>
               </div>
             </div>
             <div v-if="!balanceLogs.length" class="px-5 py-8 text-center text-sm text-[#76838c]">暂无余额流水记录</div>
@@ -1058,6 +1082,14 @@
                 </table>
               </div>
             </template>
+
+            <div v-if="pages.balance.total > 0" class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-[#eef1f3] bg-[#fafbfb] text-xs text-[#55626b]">
+              <span class="tabular">共 {{ pages.balance.total }} 条 · 第 {{ pages.balance.page }} / {{ pages.balance.total_pages }} 页（每页 20 条）</span>
+              <div class="flex items-center gap-2">
+                <button type="button" :disabled="pages.balance.page <= 1" @click="loadBalanceLogs(pages.balance.page - 1)" class="btn btn-soft btn-sm disabled:opacity-40">上一页</button>
+                <button type="button" :disabled="pages.balance.page >= pages.balance.total_pages" @click="loadBalanceLogs(pages.balance.page + 1)" class="btn btn-soft btn-sm disabled:opacity-40">下一页</button>
+              </div>
+            </div>
           </div>
 
           <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -1098,7 +1130,7 @@
               <h1 class="text-xl md:text-2xl font-semibold tracking-tight">全量订单管理</h1>
               <p class="mt-0.5 text-sm text-[#55626b]">管理全部客户订单、状态、常旅客卡号与附件</p>
             </div>
-            <span class="text-xs text-[#76838c] tabular">共 {{ orders.length }} 条订单</span>
+            <span class="text-xs text-[#76838c] tabular">共 {{ pages.orders.total }} 条订单</span>
           </div>
 
           <div class="panel overflow-hidden">
@@ -1198,6 +1230,14 @@
                 </table>
               </div>
             </template>
+
+            <div v-if="pages.orders.total > 0" class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-[#eef1f3] bg-[#fafbfb] text-xs text-[#55626b]">
+              <span class="tabular">共 {{ pages.orders.total }} 条 · 第 {{ pages.orders.page }} / {{ pages.orders.total_pages }} 页（每页 20 条）</span>
+              <div class="flex items-center gap-2">
+                <button type="button" :disabled="pages.orders.page <= 1" @click="loadOrders(pages.orders.page - 1)" class="btn btn-soft btn-sm disabled:opacity-40">上一页</button>
+                <button type="button" :disabled="pages.orders.page >= pages.orders.total_pages" @click="loadOrders(pages.orders.page + 1)" class="btn btn-soft btn-sm disabled:opacity-40">下一页</button>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -1283,6 +1323,14 @@
                 </table>
               </div>
             </template>
+
+            <div v-if="pages.archive.total > 0" class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-[#eef1f3] bg-[#fafbfb] text-xs text-[#55626b]">
+              <span class="tabular">共 {{ pages.archive.total }} 条 · 第 {{ pages.archive.page }} / {{ pages.archive.total_pages }} 页（每页 20 条）</span>
+              <div class="flex items-center gap-2">
+                <button type="button" :disabled="pages.archive.page <= 1" @click="loadArchivedOrders(pages.archive.page - 1)" class="btn btn-soft btn-sm disabled:opacity-40">上一页</button>
+                <button type="button" :disabled="pages.archive.page >= pages.archive.total_pages" @click="loadArchivedOrders(pages.archive.page + 1)" class="btn btn-soft btn-sm disabled:opacity-40">下一页</button>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -1332,6 +1380,13 @@
                   <button @click="saveTicketNotes(t)" class="btn btn-soft btn-sm">保存意见</button>
                 </div>
               </div>
+            </div>
+          </div>
+          <div v-if="pages.tickets.total > 0" class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 panel rounded-xl text-xs text-[#55626b]">
+            <span class="tabular">共 {{ pages.tickets.total }} 条 · 第 {{ pages.tickets.page }} / {{ pages.tickets.total_pages }} 页（每页 20 条）</span>
+            <div class="flex items-center gap-2">
+              <button type="button" :disabled="pages.tickets.page <= 1" @click="loadTickets(pages.tickets.page - 1)" class="btn btn-soft btn-sm disabled:opacity-40">上一页</button>
+              <button type="button" :disabled="pages.tickets.page >= pages.tickets.total_pages" @click="loadTickets(pages.tickets.page + 1)" class="btn btn-soft btn-sm disabled:opacity-40">下一页</button>
             </div>
           </div>
         </section>
@@ -1530,6 +1585,13 @@
               <div class="text-xs tabular text-[#b42318]/75">{{ al.created_at.slice(0,19).replace('T',' ') }}</div>
             </div>
           </div>
+          <div v-if="pages.adminAlerts.total > 0" class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 panel rounded-xl text-xs text-[#55626b]">
+            <span class="tabular">共 {{ pages.adminAlerts.total }} 条 · 第 {{ pages.adminAlerts.page }} / {{ pages.adminAlerts.total_pages }} 页（每页 20 条）</span>
+            <div class="flex items-center gap-2">
+              <button type="button" :disabled="pages.adminAlerts.page <= 1" @click="loadAdminAlerts(pages.adminAlerts.page - 1)" class="btn btn-soft btn-sm disabled:opacity-40">上一页</button>
+              <button type="button" :disabled="pages.adminAlerts.page >= pages.adminAlerts.total_pages" @click="loadAdminAlerts(pages.adminAlerts.page + 1)" class="btn btn-soft btn-sm disabled:opacity-40">下一页</button>
+            </div>
+          </div>
         </section>
         <!-- ==================== 管理员：客户操作日志 ==================== -->
         <section v-if="tab==='admin_logs'" class="space-y-5">
@@ -1538,7 +1600,7 @@
               <h1 class="text-xl md:text-2xl font-semibold tracking-tight">客户操作日志</h1>
               <p class="mt-0.5 text-sm text-[#55626b]">查看不同客户的登录 IP/地区、订单修改、售后申请等操作记录</p>
             </div>
-            <span class="text-xs text-[#76838c] tabular">共 {{ adminAuditLogs.length }} 条记录</span>
+            <span class="text-xs text-[#76838c] tabular">共 {{ pages.adminLogs.total }} 条记录</span>
           </div>
 
           <div class="panel p-3.5 md:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -1548,7 +1610,7 @@
             </select>
             <input v-model="adminLogFilter.action" placeholder="动作关键词（如 登录/修改订单/售后）" class="field" />
             <input v-model="adminLogFilter.keyword" placeholder="搜索详情/IP/地区/操作人" class="field" />
-            <button @click="loadAdminAuditLogs" class="btn btn-dark w-full">查询日志</button>
+            <button @click="loadAdminAuditLogs(1)" class="btn btn-dark w-full">查询日志</button>
           </div>
 
           <div class="panel overflow-hidden">
@@ -1592,6 +1654,14 @@
                 </table>
               </div>
             </template>
+
+            <div v-if="pages.adminLogs.total > 0" class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-[#eef1f3] bg-[#fafbfb] text-xs text-[#55626b]">
+              <span class="tabular">共 {{ pages.adminLogs.total }} 条 · 第 {{ pages.adminLogs.page }} / {{ pages.adminLogs.total_pages }} 页（每页 20 条）</span>
+              <div class="flex items-center gap-2">
+                <button type="button" :disabled="pages.adminLogs.page <= 1" @click="loadAdminAuditLogs(pages.adminLogs.page - 1)" class="btn btn-soft btn-sm disabled:opacity-40">上一页</button>
+                <button type="button" :disabled="pages.adminLogs.page >= pages.adminLogs.total_pages" @click="loadAdminAuditLogs(pages.adminLogs.page + 1)" class="btn btn-soft btn-sm disabled:opacity-40">下一页</button>
+              </div>
+            </div>
           </div>
         </section>
       </div>
@@ -1669,8 +1739,8 @@
         <button @click="balanceLogCust = null" class="text-[#76838c] hover:text-[#12191e] text-2xl leading-none px-1">×</button>
       </div>
       <div class="flex items-center gap-2">
-        <input v-model="adminBalanceLogKeyword" @keyup.enter="loadAdminBalanceLogs" placeholder="搜索原因/单号/备注" class="field flex-1" />
-        <button @click="loadAdminBalanceLogs" class="btn btn-dark btn-sm shrink-0 min-h-[42px]">查询</button>
+        <input v-model="adminBalanceLogKeyword" @keyup.enter="loadAdminBalanceLogs(1)" placeholder="搜索原因/单号/备注" class="field flex-1" />
+        <button @click="loadAdminBalanceLogs(1)" class="btn btn-dark btn-sm shrink-0 min-h-[42px]">查询</button>
       </div>
       <div v-if="!adminBalanceLogs.length" class="py-10 text-center text-sm text-[#76838c] border border-dashed border-[#cdd4da] rounded-xl">暂无余额流水记录</div>
       <template v-else>
@@ -1709,6 +1779,13 @@
           </table>
         </div>
       </template>
+      <div v-if="pages.adminBalance.total > 0" class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 rounded-xl border border-[#eef1f3] bg-[#fafbfb] text-xs text-[#55626b]">
+        <span class="tabular">共 {{ pages.adminBalance.total }} 条 · 第 {{ pages.adminBalance.page }} / {{ pages.adminBalance.total_pages }} 页（每页 20 条）</span>
+        <div class="flex items-center gap-2">
+          <button type="button" :disabled="pages.adminBalance.page <= 1" @click="loadAdminBalanceLogs(pages.adminBalance.page - 1)" class="btn btn-soft btn-sm disabled:opacity-40">上一页</button>
+          <button type="button" :disabled="pages.adminBalance.page >= pages.adminBalance.total_pages" @click="loadAdminBalanceLogs(pages.adminBalance.page + 1)" class="btn btn-soft btn-sm disabled:opacity-40">下一页</button>
+        </div>
+      </div>
       <div class="flex justify-end">
         <button @click="balanceLogCust = null" class="btn btn-dark">关闭</button>
       </div>
@@ -2021,6 +2098,15 @@ createApp({
       adminCustomers: [], adminAnnouncements: [], adminAlerts: [],
       adminAuditLogs: [],
       adminLogFilter: { account_id: '', action: '', keyword: '' },
+      pages: {
+        orders: { page: 1, total: 0, total_pages: 1 },
+        archive: { page: 1, total: 0, total_pages: 1 },
+        tickets: { page: 1, total: 0, total_pages: 1 },
+        balance: { page: 1, total: 0, total_pages: 1 },
+        adminBalance: { page: 1, total: 0, total_pages: 1 },
+        adminLogs: { page: 1, total: 0, total_pages: 1 },
+        adminAlerts: { page: 1, total: 0, total_pages: 1 }
+      },
       configForm: { max_incomplete_orders: 3, price_sapphire: 0, price_emerald: 0 },
       newCustForm: { username: '', password: '', display_name: '', contact_person: '', tier_level: '标准会员', balance: 0, custom_sapphire_price: '', custom_emerald_price: '' },
       editingCust: null,
@@ -2216,20 +2302,32 @@ createApp({
       }
     },
     async loadDashboard() { this.dashboard = await this.api('/api/customer/dashboard'); },
-    async loadOrders() {
+    async loadOrders(page = null) {
+      const targetPage = page !== null ? page : (this.pages.orders.page || 1);
       const qs = new URLSearchParams();
       qs.set('archived', 'false');
+      qs.set('page', targetPage);
+      qs.set('page_size', 20);
       if (this.orderFilter.keyword) qs.set('keyword', this.orderFilter.keyword);
       if (this.orderFilter.status) qs.set('status', this.orderFilter.status);
       if (this.orderFilter.airline) qs.set('airline', this.orderFilter.airline);
-      const list = await this.api(`/api/orders?${qs.toString()}`);
+      const res = await this.api(`/api/orders?${qs.toString()}`);
+      const list = Array.isArray(res) ? res : (res.items || []);
       this.orders = list.map(o => ({ ...o, _ffn: o.frequent_flyer_no || '' }));
+      if (!Array.isArray(res)) {
+        this.pages.orders = { page: res.page || 1, total: res.total || 0, total_pages: res.total_pages || 1 };
+      }
     },
     async loadAllOrders() {
       this.allOrders = await this.api('/api/orders?archived=false');
     },
-    async loadArchivedOrders() {
-      this.archivedOrders = await this.api('/api/orders?archived=true');
+    async loadArchivedOrders(page = null) {
+      const targetPage = page !== null ? page : (this.pages.archive.page || 1);
+      const res = await this.api(`/api/orders?archived=true&page=${targetPage}&page_size=20`);
+      this.archivedOrders = Array.isArray(res) ? res : (res.items || []);
+      if (!Array.isArray(res)) {
+        this.pages.archive = { page: res.page || 1, total: res.total || 0, total_pages: res.total_pages || 1 };
+      }
     },
     async archiveOrder(o) {
       if (!confirm(`确定归档订单 ${o.order_no} 吗？归档后可在「归档订单」区域查看全部详情。`)) return;
@@ -2499,8 +2597,10 @@ createApp({
         await Promise.all([this.loadOrders(), this.loadAllOrders(), this.loadDashboard(), this.loadBalanceLogs()]);
       } catch (e) { this.errorMsg = e.message; }
     },
-    async loadTickets() {
-      const list = await this.api('/api/after-sales');
+    async loadTickets(page = null) {
+      const targetPage = page !== null ? page : (this.pages.tickets.page || 1);
+      const res = await this.api(`/api/after-sales?page=${targetPage}&page_size=20`);
+      const list = Array.isArray(res) ? res : (res.items || []);
       this.tickets = list.map(t => ({
         ...t,
         _refund: 0,
@@ -2508,6 +2608,9 @@ createApp({
         _sales_note: t.sales_specialist_note || '',
         _aftersales_note: t.aftersales_specialist_note || ''
       }));
+      if (!Array.isArray(res)) {
+        this.pages.tickets = { page: res.page || 1, total: res.total || 0, total_pages: res.total_pages || 1 };
+      }
     },
     async submitAfterSales() {
       if (this.asCompressing || this.uploadState.active) return;
@@ -2521,7 +2624,7 @@ createApp({
         this.notice = '资料已更新，关联订单状态已更新为【售后中】';
         this.asForm = { order_id: '', reason: '', files: [] };
         if (this.$refs.asFileInput) this.$refs.asFileInput.value = '';
-        await Promise.all([this.loadTickets(), this.loadOrders(), this.loadAllOrders(), this.loadDashboard()]);
+        await Promise.all([this.loadTickets(1), this.loadOrders(1), this.loadAllOrders(), this.loadDashboard()]);
       } catch (e) { this.errorMsg = e.message; }
     },
     async loadAccountData() {
@@ -2531,29 +2634,59 @@ createApp({
       ]);
       this.subaccounts = subs;
     },
-    async loadBalanceLogs() {
+    async loadBalanceLogs(page = null) {
+      const targetPage = page !== null ? page : (this.pages.balance.page || 1);
       const qs = new URLSearchParams();
+      qs.set('page', targetPage);
+      qs.set('page_size', 20);
       if (this.balanceLogKeyword && this.balanceLogKeyword.trim()) qs.set('keyword', this.balanceLogKeyword.trim());
-      this.balanceLogs = await this.api(`/api/account/balance-logs?${qs.toString()}`);
+      const res = await this.api(`/api/account/balance-logs?${qs.toString()}`);
+      this.balanceLogs = Array.isArray(res) ? res : (res.items || []);
+      if (!Array.isArray(res)) {
+        this.pages.balance = { page: res.page || 1, total: res.total || 0, total_pages: res.total_pages || 1 };
+      }
     },
     async openAdminBalanceLogs(c) {
       this.balanceLogCust = c;
       this.adminBalanceLogKeyword = '';
       this.adminBalanceLogs = [];
-      await this.loadAdminBalanceLogs();
+      this.pages.adminBalance = { page: 1, total: 0, total_pages: 1 };
+      await this.loadAdminBalanceLogs(1);
     },
-    async loadAdminBalanceLogs() {
+    async loadAdminBalanceLogs(page = null) {
       if (!this.balanceLogCust) return;
+      const targetPage = page !== null ? page : (this.pages.adminBalance.page || 1);
       const qs = new URLSearchParams();
+      qs.set('page', targetPage);
+      qs.set('page_size', 20);
       if (this.adminBalanceLogKeyword && this.adminBalanceLogKeyword.trim()) qs.set('keyword', this.adminBalanceLogKeyword.trim());
-      this.adminBalanceLogs = await this.api(`/api/admin/customers/${this.balanceLogCust.id}/balance-logs?${qs.toString()}`);
+      const res = await this.api(`/api/admin/customers/${this.balanceLogCust.id}/balance-logs?${qs.toString()}`);
+      this.adminBalanceLogs = Array.isArray(res) ? res : (res.items || []);
+      if (!Array.isArray(res)) {
+        this.pages.adminBalance = { page: res.page || 1, total: res.total || 0, total_pages: res.total_pages || 1 };
+      }
     },
-    async loadAdminAuditLogs() {
+    async loadAdminAuditLogs(page = null) {
+      const targetPage = page !== null ? page : (this.pages.adminLogs.page || 1);
       const qs = new URLSearchParams();
+      qs.set('page', targetPage);
+      qs.set('page_size', 20);
       if (this.adminLogFilter.account_id !== '' && this.adminLogFilter.account_id !== null) qs.set('account_id', this.adminLogFilter.account_id);
       if (this.adminLogFilter.action) qs.set('action', this.adminLogFilter.action);
       if (this.adminLogFilter.keyword) qs.set('keyword', this.adminLogFilter.keyword);
-      this.adminAuditLogs = await this.api(`/api/admin/audit-logs?${qs.toString()}`);
+      const res = await this.api(`/api/admin/audit-logs?${qs.toString()}`);
+      this.adminAuditLogs = Array.isArray(res) ? res : (res.items || []);
+      if (!Array.isArray(res)) {
+        this.pages.adminLogs = { page: res.page || 1, total: res.total || 0, total_pages: res.total_pages || 1 };
+      }
+    },
+    async loadAdminAlerts(page = null) {
+      const targetPage = page !== null ? page : (this.pages.adminAlerts.page || 1);
+      const res = await this.api(`/api/admin/alerts?page=${targetPage}&page_size=20`);
+      this.adminAlerts = Array.isArray(res) ? res : (res.items || []);
+      if (!Array.isArray(res)) {
+        this.pages.adminAlerts = { page: res.page || 1, total: res.total || 0, total_pages: res.total_pages || 1 };
+      }
     },
     async changePassword() {
       await this.runWithUploadStatus('正在更新密码...', async () => {
@@ -2577,12 +2710,12 @@ createApp({
       await this.loadAnnouncementHistory();
     },
     async loadAdminData() {
-      const [c, a, al] = await Promise.all([
+      const [c, a] = await Promise.all([
         this.api('/api/admin/customers'),
         this.api('/api/admin/announcements'),
-        this.api('/api/admin/alerts')
+        this.loadAdminAlerts()
       ]);
-      this.adminCustomers = c; this.adminAnnouncements = a; this.adminAlerts = al;
+      this.adminCustomers = c; this.adminAnnouncements = a;
     },
     async createCustomer() {
       await this.runWithUploadStatus('正在上传客户资料...', async () => {
