@@ -91,6 +91,26 @@ ONEWORLD_AIRLINES = [
 
 ORDER_STATUSES = ["填写中", "待完善信息", "待发卡，请联系对接人", "等待出行", "已出行", "售后中", "售后完成"]
 
+CUSTOMER_EDITABLE_FIELDS = [
+    "first_name",
+    "last_name",
+    "category",
+    "departure_date",
+    "departure_location",
+    "arrival_location",
+    "airline",
+]
+
+ORDER_FIELD_LABELS = {
+    "first_name": "First Name",
+    "last_name": "Last Name",
+    "category": "订单类别",
+    "departure_date": "起飞日期",
+    "departure_location": "起飞地点",
+    "arrival_location": "降落地点",
+    "airline": "航空公司",
+}
+
 
 # ==================== 密码与无状态签名令牌工具 ====================
 def hash_password(password: str, salt: Optional[str] = None) -> str:
@@ -523,6 +543,7 @@ class OrderUpdateReq(BaseModel):
     frequent_flyer_no: Optional[str] = None
     price: Optional[float] = None
     status: Optional[str] = None
+    editable_fields: Optional[List[str]] = None
     extra_data: Optional[Dict[str, Any]] = None
 
 
@@ -811,8 +832,17 @@ def ack_announcement(ann_id: int, user: User = Depends(get_current_user), db: Se
     return {"message": "已确认阅读公告"}
 
 
+def get_order_editable_fields(o: Order) -> List[str]:
+    extra = from_json(o.extra_data)
+    raw = extra.get("editable_fields")
+    if isinstance(raw, list):
+        return [f for f in raw if f in CUSTOMER_EDITABLE_FIELDS]
+    return list(CUSTOMER_EDITABLE_FIELDS)
+
+
 # ==================== 路由：订单管理 ====================
 def serialize_order(o: Order):
+    extra = from_json(o.extra_data)
     return {
         "id": o.id,
         "order_no": o.order_no,
@@ -829,7 +859,8 @@ def serialize_order(o: Order):
         "price": round(o.price or 0.0, 2),
         "attachment_path": o.attachment_path,
         "status": o.status,
-        "extra_data": from_json(o.extra_data),
+        "editable_fields": get_order_editable_fields(o),
+        "extra_data": extra,
         "created_at": o.created_at.isoformat(),
         "updated_at": o.updated_at.isoformat() if o.updated_at else o.created_at.isoformat(),
     }
@@ -883,7 +914,7 @@ def create_order(
     departure_location: str = Form(""),
     arrival_location: str = Form(""),
     airline: str = Form(""),
-    save_as_draft: bool = Form(False),
+    save_as_draft: bool = Form(False),  # 已废弃：提交订单一律进入待发卡并扣款
     attachment: Optional[UploadFile] = File(None),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -891,21 +922,17 @@ def create_order(
     acc_id = get_account_id(user)
     account = db.query(User).filter_by(id=acc_id).first()
     cat = category.strip()
-    order_price = 0.0
+    status = "待发卡，请联系对接人"
+    prices = get_effective_prices(account, db)
+    order_price = round(float(prices.get(cat, 0.0)), 2)
 
-    if save_as_draft:
-        status = "填写中"
-    else:
-        status = "待发卡，请联系对接人"
-        prices = get_effective_prices(account, db)
-        order_price = round(float(prices.get(cat, 0.0)), 2)
-        if account and order_price > 0:
-            current_bal = round(account.balance or 0.0, 2)
-            if current_bal < order_price:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"账户余额不足（当前 ¥{current_bal:.2f}，本单需 ¥{order_price:.2f}），请联系对接人充值后再提交。",
-                )
+    if account and order_price > 0:
+        current_bal = round(account.balance or 0.0, 2)
+        if current_bal < order_price:
+            raise HTTPException(
+                status_code=400,
+                detail=f"账户余额不足（当前 ¥{current_bal:.2f}，本单需 ¥{order_price:.2f}），请联系对接人充值后再提交。",
+            )
 
     attach_path = save_upload_file(attachment, db) if attachment and attachment.filename else ""
     order_no = f"OW{datetime.utcnow().strftime('%Y%m%d%H%M%S')}{secrets.randbelow(900)+100}"
@@ -926,7 +953,7 @@ def create_order(
     )
     db.add(order)
 
-    if not save_as_draft and account and order_price > 0:
+    if account and order_price > 0:
         account.balance = round((account.balance or 0.0) - order_price, 2)
         db.add(
             BalanceLog(
@@ -958,10 +985,28 @@ def update_order(order_id: int, req: OrderUpdateReq, user: User = Depends(get_cu
         raise HTTPException(status_code=403, detail="无权修改该订单，此行为已被记录并上报管理员")
 
     old_status = o.status
-    for field in ["first_name", "last_name", "category", "departure_date", "departure_location", "arrival_location", "airline"]:
+    allowed_fields = set(get_order_editable_fields(o))
+
+    if user.role != "admin":
+        locked_attempts = []
+        for field in CUSTOMER_EDITABLE_FIELDS:
+            val = getattr(req, field)
+            if val is not None:
+                new_val = val.strip()
+                old_val = (getattr(o, field) or "").strip()
+                if new_val != old_val and field not in allowed_fields:
+                    locked_attempts.append(ORDER_FIELD_LABELS.get(field, field))
+        if locked_attempts:
+            raise HTTPException(
+                status_code=403,
+                detail=f"管理员已限制本订单修改以下信息：{'、'.join(locked_attempts)}，如需修改请联系对接人",
+            )
+
+    for field in CUSTOMER_EDITABLE_FIELDS:
         val = getattr(req, field)
         if val is not None:
-            setattr(o, field, val.strip())
+            if user.role == "admin" or field in allowed_fields:
+                setattr(o, field, val.strip())
 
     if req.frequent_flyer_no is not None:
         if user.role != "admin":
@@ -973,10 +1018,19 @@ def update_order(order_id: int, req: OrderUpdateReq, user: User = Depends(get_cu
             raise HTTPException(status_code=403, detail="订单价格仅支持由管理员修改")
         o.price = round(max(0.0, float(req.price)), 2)
 
+    merged_extra = from_json(o.extra_data)
     if req.extra_data is not None:
-        merged = from_json(o.extra_data)
-        merged.update(req.extra_data)
-        o.extra_data = to_json(merged)
+        safe_extra = dict(req.extra_data)
+        if user.role != "admin":
+            safe_extra.pop("editable_fields", None)
+        merged_extra.update(safe_extra)
+
+    if req.editable_fields is not None:
+        if user.role != "admin":
+            raise HTTPException(status_code=403, detail="仅管理员可设置订单修改权限")
+        merged_extra["editable_fields"] = [f for f in req.editable_fields if f in CUSTOMER_EDITABLE_FIELDS]
+
+    o.extra_data = to_json(merged_extra)
 
     manual_status_changed = req.status is not None and user.role == "admin" and req.status != old_status
     if manual_status_changed:

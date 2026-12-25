@@ -531,7 +531,7 @@
 
           <form v-if="showOrderForm" @submit.prevent="submitOrder(false)" class="panel p-4 md:p-6 space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
-              <p class="text-[#55626b]">提交后订单将进入「待发卡，请联系对接人」状态，并自动从账户余额扣款。</p>
+              <p class="text-[#55626b]">提交后订单将进入「待发卡，请联系对接人」状态，并自动从账户余额扣款。可以先填写一部分必要信息后再修改/增加。</p>
               <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#f4f9fb] border border-[#cde1ea] text-xs font-medium text-brand tabular">
                 <span>本单费用：¥{{ currentOrderPrice }}</span>
                 <span class="text-[#76838c]">|</span>
@@ -596,7 +596,6 @@
               <button type="submit" :disabled="orderCompressing || uploadState.active" class="btn btn-primary w-full sm:w-auto">
                 {{ uploadState.active ? `上传中 ${uploadState.hasProgress ? uploadState.progress + '%' : '...'}` : `提交订单（扣款 ¥${currentOrderPrice}）` }}
               </button>
-              <button type="button" :disabled="orderCompressing || uploadState.active" @click="submitOrder(true)" class="btn btn-soft w-full sm:w-auto">存为填写中草稿（暂不扣款）</button>
             </div>
           </form>
 
@@ -635,8 +634,11 @@
                     <div class="col-span-2"><span class="text-[#76838c]">行程：</span>{{ o.departure_location || '-' }} → {{ o.arrival_location || '-' }}</div>
                     <div class="col-span-2"><span class="text-[#76838c]">常旅客卡号：</span><span class="font-mono tabular text-[#12191e]">{{ o.frequent_flyer_no || '-' }}</span></div>
                   </div>
-                  <div v-if="o.attachment_path" class="pt-1">
-                    <a :href="o.attachment_path" target="_blank" class="btn btn-soft btn-sm">查看行程单/机票截图</a>
+                  <div class="flex flex-wrap gap-2 pt-1">
+                    <button @click="openCustomerEditOrder(o)" class="btn btn-soft btn-sm">
+                      {{ (o.editable_fields && o.editable_fields.length) ? '修改资料' : '查看（已锁定）' }}
+                    </button>
+                    <a v-if="o.attachment_path" :href="o.attachment_path" target="_blank" class="btn btn-soft btn-sm">查看行程单/机票截图</a>
                   </div>
                 </div>
               </div>
@@ -655,6 +657,7 @@
                       <th>日期</th>
                       <th>状态</th>
                       <th>行程单/机票截图</th>
+                      <th>操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -670,6 +673,11 @@
                       <td>
                         <a v-if="o.attachment_path" :href="o.attachment_path" target="_blank" class="text-brand hover:underline text-xs font-medium">查看</a>
                         <span v-else class="text-[#76838c]">-</span>
+                      </td>
+                      <td class="whitespace-nowrap">
+                        <button @click="openCustomerEditOrder(o)" class="text-brand hover:underline text-xs font-medium">
+                          {{ (o.editable_fields && o.editable_fields.length) ? '修改资料' : '已锁定' }}
+                        </button>
                       </td>
                     </tr>
                   </tbody>
@@ -945,7 +953,7 @@
                     <select :value="o.status" @change="e => adminChangeOrderStatus(o.id, e.target.value)" class="field flex-1 text-sm">
                       <option v-for="s in meta.order_statuses" :key="s" :value="s">{{ s }}</option>
                     </select>
-                    <button @click="adminOrderDetail = { ...o }" class="btn btn-soft btn-sm shrink-0 min-h-[42px]">详情</button>
+                    <button @click="openAdminOrderDetail(o)" class="btn btn-soft btn-sm shrink-0 min-h-[42px]">详情</button>
                   </div>
                   <div v-if="o.attachment_path">
                     <a :href="o.attachment_path" target="_blank" class="text-brand hover:underline text-xs font-medium">查看附件</a>
@@ -1000,7 +1008,7 @@
                         </select>
                       </td>
                       <td class="whitespace-nowrap">
-                        <button @click="adminOrderDetail = { ...o }" class="text-brand hover:underline text-xs font-medium">详情</button>
+                        <button @click="openAdminOrderDetail(o)" class="text-brand hover:underline text-xs font-medium">详情</button>
                       </td>
                     </tr>
                   </tbody>
@@ -1342,6 +1350,23 @@
             </select>
           </div>
         </div>
+        <div class="space-y-2.5 border-t border-[#eef1f3] pt-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-sm font-semibold text-[#12191e]">本订单客户可修改权限</span>
+            <div class="flex items-center gap-2">
+              <button type="button" @click="setAdminEditableFieldsAll(true)" class="text-xs text-brand hover:underline">全选</button>
+              <span class="text-[#cdd4da]">|</span>
+              <button type="button" @click="setAdminEditableFieldsAll(false)" class="text-xs text-[#b42318] hover:underline">全部锁定</button>
+            </div>
+          </div>
+          <p class="text-xs text-[#76838c]">勾选的项目允许客户在本订单中自行修改，仅对当前订单生效（不影响其他订单）。</p>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <label v-for="opt in editableFieldOptions" :key="opt.key" class="flex items-center gap-2 px-2.5 py-2 rounded-lg bg-[#f6f7f5] border border-[#e2e6ea] cursor-pointer hover:border-[#0b4f6c]">
+              <input type="checkbox" :value="opt.key" v-model="adminOrderDetail.editable_fields" class="w-4 h-4 accent-[#0b4f6c]" />
+              <span>{{ opt.label }}</span>
+            </label>
+          </div>
+        </div>
         <div class="grid grid-cols-2 gap-2 text-xs text-[#76838c] tabular">
           <div>创建时间：{{ (adminOrderDetail.created_at || '').slice(0,19).replace('T',' ') }}</div>
           <div>更新时间：{{ (adminOrderDetail.updated_at || '').slice(0,19).replace('T',' ') }}</div>
@@ -1359,6 +1384,71 @@
         <div class="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-1">
           <button type="button" @click="adminOrderDetail = null" class="btn btn-soft w-full sm:w-auto">取消</button>
           <button type="submit" :disabled="uploadState.active" class="btn btn-primary w-full sm:w-auto">保存订单修改</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 客户：修改订单资料弹窗 -->
+  <div v-if="customerOrderEdit" class="fixed inset-0 bg-[#12191e]/50 flex items-end sm:items-center justify-center p-0 sm:p-4 z-50" @click.self="customerOrderEdit = null">
+    <div class="bg-white max-w-xl w-full rounded-t-2xl sm:rounded-2xl p-5 sm:p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-[#eef1f3] pb-3">
+        <div>
+          <h3 class="text-lg font-semibold text-[#12191e]">修改订单资料</h3>
+          <div class="text-xs font-mono tabular text-[#76838c] mt-0.5">{{ customerOrderEdit.order_no }} · {{ customerOrderEdit.status }}</div>
+        </div>
+        <button @click="customerOrderEdit = null" class="text-[#76838c] hover:text-[#12191e] text-2xl leading-none px-2">×</button>
+      </div>
+      <div v-if="!customerOrderEdit.editable_fields.length" class="rounded-lg bg-[#fef6e6] border border-[#f6dfa8] px-3 py-2.5 text-xs text-[#9a5b13]">
+        管理员已锁定本订单的修改权限，如需修改请联系对接人。
+      </div>
+      <div v-else class="rounded-lg bg-[#f4f9fb] border border-[#cde1ea] px-3 py-2 text-xs text-brand">
+        仅未锁定的字段允许修改；常旅客卡号与订单价格仅由管理员维护。
+      </div>
+      <form @submit.prevent="saveCustomerOrderEdit" class="space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+          <div>
+            <label class="block text-xs text-[#55626b] mb-1">First Name <span v-if="!canCustomerEditField('first_name')" class="text-[#9a5b13]">（已锁定）</span></label>
+            <input v-model="customerOrderEdit.first_name" :disabled="!canCustomerEditField('first_name')" class="field" />
+          </div>
+          <div>
+            <label class="block text-xs text-[#55626b] mb-1">Last Name <span v-if="!canCustomerEditField('last_name')" class="text-[#9a5b13]">（已锁定）</span></label>
+            <input v-model="customerOrderEdit.last_name" :disabled="!canCustomerEditField('last_name')" class="field" />
+          </div>
+          <div>
+            <label class="block text-xs text-[#55626b] mb-1">订单类别 <span v-if="!canCustomerEditField('category')" class="text-[#9a5b13]">（已锁定）</span></label>
+            <select v-model="customerOrderEdit.category" :disabled="!canCustomerEditField('category')" class="field">
+              <option value="蓝宝石">蓝宝石</option>
+              <option value="绿宝石">绿宝石</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs text-[#55626b] mb-1">起飞日期 <span v-if="!canCustomerEditField('departure_date')" class="text-[#9a5b13]">（已锁定）</span></label>
+            <input v-model="customerOrderEdit.departure_date" type="date" :disabled="!canCustomerEditField('departure_date')" class="field tabular" />
+          </div>
+          <div>
+            <label class="block text-xs text-[#55626b] mb-1">起飞地点 <span v-if="!canCustomerEditField('departure_location')" class="text-[#9a5b13]">（已锁定）</span></label>
+            <input v-model="customerOrderEdit.departure_location" :disabled="!canCustomerEditField('departure_location')" placeholder="如 PEK / SHA" class="field" />
+          </div>
+          <div>
+            <label class="block text-xs text-[#55626b] mb-1">降落地点 <span v-if="!canCustomerEditField('arrival_location')" class="text-[#9a5b13]">（已锁定）</span></label>
+            <input v-model="customerOrderEdit.arrival_location" :disabled="!canCustomerEditField('arrival_location')" placeholder="如 LHR / HKG" class="field" />
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs text-[#55626b] mb-1">航空公司 <span v-if="!canCustomerEditField('airline')" class="text-[#9a5b13]">（已锁定）</span></label>
+            <select v-model="customerOrderEdit.airline" :disabled="!canCustomerEditField('airline')" class="field">
+              <option value="">未填写</option>
+              <option v-for="a in meta.airlines" :key="a" :value="a">{{ a }}</option>
+            </select>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs text-[#55626b] mb-1">常旅客卡号（仅管理员可修改）</label>
+            <input :value="customerOrderEdit.frequent_flyer_no || '未填写'" disabled class="field font-mono tabular" />
+          </div>
+        </div>
+        <div class="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-1">
+          <button type="button" @click="customerOrderEdit = null" class="btn btn-soft w-full sm:w-auto">关闭</button>
+          <button v-if="customerOrderEdit.editable_fields.length" type="submit" :disabled="uploadState.active" class="btn btn-primary w-full sm:w-auto">保存修改</button>
         </div>
       </form>
     </div>
@@ -1412,6 +1502,16 @@ createApp({
       uploadState: { active: false, label: '', progress: 0, hasProgress: false },
       loginLoading: false,
       adminOrderDetail: null,
+      customerOrderEdit: null,
+      editableFieldOptions: [
+        { key: 'first_name', label: 'First Name' },
+        { key: 'last_name', label: 'Last Name' },
+        { key: 'category', label: '订单类别' },
+        { key: 'departure_date', label: '起飞日期' },
+        { key: 'departure_location', label: '起飞地点' },
+        { key: 'arrival_location', label: '降落地点' },
+        { key: 'airline', label: '航空公司' }
+      ],
       adjustCust: null,
       adjustForm: { amount: 0, reason: '' },
       loginForm: { username: '', password: '' },
@@ -1951,6 +2051,44 @@ createApp({
         await this.loadOrders();
       });
     },
+    openAdminOrderDetail(o) {
+      const allKeys = this.editableFieldOptions.map(i => i.key);
+      this.adminOrderDetail = {
+        ...o,
+        editable_fields: Array.isArray(o.editable_fields) ? [...o.editable_fields] : allKeys
+      };
+    },
+    setAdminEditableFieldsAll(enableAll) {
+      if (!this.adminOrderDetail) return;
+      this.adminOrderDetail.editable_fields = enableAll ? this.editableFieldOptions.map(i => i.key) : [];
+    },
+    openCustomerEditOrder(o) {
+      const allKeys = this.editableFieldOptions.map(i => i.key);
+      this.customerOrderEdit = {
+        ...o,
+        editable_fields: Array.isArray(o.editable_fields) ? [...o.editable_fields] : allKeys
+      };
+    },
+    canCustomerEditField(key) {
+      if (!this.customerOrderEdit || !Array.isArray(this.customerOrderEdit.editable_fields)) return false;
+      return this.customerOrderEdit.editable_fields.includes(key);
+    },
+    async saveCustomerOrderEdit() {
+      if (!this.customerOrderEdit || !this.customerOrderEdit.editable_fields.length) return;
+      const d = this.customerOrderEdit;
+      const payload = {};
+      d.editable_fields.forEach(k => {
+        payload[k] = d[k] !== undefined && d[k] !== null ? String(d[k]) : '';
+      });
+      await this.runWithUploadStatus('正在保存订单修改...', async () => {
+        await this.api(`/api/orders/${d.id}`, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        this.customerOrderEdit = null;
+        await Promise.all([this.loadOrders(), this.loadAllOrders(), this.loadDashboard()]);
+      });
+    },
     async adminSaveOrderDetail() {
       if (!this.adminOrderDetail) return;
       const d = this.adminOrderDetail;
@@ -1967,7 +2105,8 @@ createApp({
             departure_location: d.departure_location || '',
             arrival_location: d.arrival_location || '',
             frequent_flyer_no: (d.frequent_flyer_no || '').trim(),
-            status: d.status
+            status: d.status,
+            editable_fields: Array.isArray(d.editable_fields) ? d.editable_fields : []
           })
         });
         this.adminOrderDetail = null;
