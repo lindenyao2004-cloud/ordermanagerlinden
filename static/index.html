@@ -2046,11 +2046,46 @@ createApp({
       return this.effectiveOrderPrices[this.orderForm.category] ?? 0;
     }
   },
+  watch: {
+    tab(newTab) {
+      if (this.token && this.user && !this._bootstrapping) {
+        this.refreshTab(newTab);
+      }
+    }
+  },
   async mounted() {
     await this.loadMeta();
     if (this.token) await this.bootstrap();
   },
   methods: {
+    async refreshUser() {
+      try {
+        this.user = await this.api('/api/auth/me');
+      } catch (e) {}
+    },
+    async refreshTab(tabName) {
+      if (!this.token || !this.user) return;
+      try {
+        if (this.user.role === 'admin') {
+          if (tabName === 'admin_orders') await this.loadOrders();
+          else if (tabName === 'admin_archive') await this.loadArchivedOrders();
+          else if (tabName === 'admin_aftersales') await this.loadTickets();
+          else if (tabName === 'admin_customers') await Promise.all([this.loadMeta(), this.loadAdminData()]);
+          else if (tabName === 'admin_logs') await Promise.all([this.loadAdminData(), this.loadAdminAuditLogs()]);
+          else if (tabName === 'admin_announcements') await this.loadAdminData();
+          else if (tabName === 'admin_alerts') await this.loadAdminData();
+        } else {
+          if (tabName === 'dashboard') await Promise.all([this.loadDashboard(), this.loadPendingAnnouncements()]);
+          else if (tabName === 'orders') await Promise.all([this.loadOrders(), this.loadAllOrders(), this.loadDashboard()]);
+          else if (tabName === 'archive') await this.loadArchivedOrders();
+          else if (tabName === 'aftersales') await Promise.all([this.loadTickets(), this.loadAllOrders()]);
+          else if (tabName === 'announcements') await Promise.all([this.loadAnnouncementHistory(), this.loadPendingAnnouncements()]);
+          else if (tabName === 'account') await Promise.all([this.refreshUser(), this.loadAccountData()]);
+        }
+      } catch (e) {
+        this.errorMsg = e.message || '刷新资料失败';
+      }
+    },
     navCls(t) {
       return `nav-item ${this.tab===t ? 'nav-item-active' : ''}`;
     },
@@ -2151,6 +2186,7 @@ createApp({
       this.token = ''; this.user = null;
     },
     async bootstrap() {
+      this._bootstrapping = true;
       try {
         this.user = await this.api('/api/auth/me');
         if (this.user.role === 'admin') {
@@ -2162,6 +2198,8 @@ createApp({
         }
       } catch (e) {
         this.logout();
+      } finally {
+        this.$nextTick(() => { this._bootstrapping = false; });
       }
     },
     async loadDashboard() { this.dashboard = await this.api('/api/customer/dashboard'); },
