@@ -171,19 +171,23 @@
             </select>
             <div class="flex items-center gap-2 border border-dashed border-indigo-200 bg-indigo-50/30 hover:bg-indigo-50/70 hover:border-indigo-400 rounded-xl px-3 py-2 transition">
               <label class="inline-flex items-center gap-2 cursor-pointer min-w-0 flex-1">
-                <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium shadow-sm shrink-0 transition">
+                <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium shadow-sm shrink-0 transition" :class="orderCompressing ? 'opacity-60 pointer-events-none' : ''">
                   <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M12 4v12m0-12l-4 4m4-4l4 4"/></svg>
-                  上传行程单/机票截图
+                  {{ orderCompressing ? '压缩中...' : '上传行程单/机票截图' }}
                 </span>
-                <span class="truncate text-xs text-slate-500">{{ orderForm.file ? orderForm.file.name : '支持 JPG/PNG 等图片' }}</span>
-                <input ref="orderFileInput" type="file" @change="e => orderForm.file = e.target.files[0]" accept="image/*" class="hidden" />
+                <span class="truncate text-xs text-slate-500">
+                  <template v-if="orderCompressing">正在压缩图片，请稍候...</template>
+                  <template v-else-if="orderForm.file">{{ orderForm.file.name }} <span v-if="orderFileMeta" class="text-emerald-600">({{ orderFileMeta }})</span></template>
+                  <template v-else>支持 JPG/PNG 等图片，自动压缩</template>
+                </span>
+                <input ref="orderFileInput" type="file" @change="onOrderFileChange" accept="image/*" class="hidden" :disabled="orderCompressing" />
               </label>
-              <button v-if="orderForm.file" type="button" @click="clearOrderFile" class="text-slate-400 hover:text-red-500 text-sm px-1 shrink-0" title="移除文件">×</button>
+              <button v-if="orderForm.file && !orderCompressing" type="button" @click="clearOrderFile" class="text-slate-400 hover:text-red-500 text-sm px-1 shrink-0" title="移除文件">×</button>
             </div>
           </div>
           <div class="flex gap-2">
-            <button type="submit" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm">提交订单</button>
-            <button type="button" @click="submitOrder(true)" class="bg-slate-200 text-slate-700 px-4 py-2 rounded-lg text-sm">存为填写中草稿</button>
+            <button type="submit" :disabled="orderCompressing" class="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm">提交订单</button>
+            <button type="button" :disabled="orderCompressing" @click="submitOrder(true)" class="bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-slate-700 px-4 py-2 rounded-lg text-sm">存为填写中草稿</button>
           </div>
         </form>
         <div class="bg-white p-4 rounded-xl shadow-sm border flex flex-wrap gap-3">
@@ -261,29 +265,30 @@
               <textarea v-model="asForm.reason" required rows="3" class="w-full border rounded-lg px-3 py-2 text-sm" placeholder="请详细描述售后原因"></textarea>
             </div>
             <div>
-              <label class="block text-sm font-medium text-slate-700 mb-1">3. 上传售后凭证（图片/视频，可多选）</label>
-              <label class="flex flex-col items-center justify-center gap-2 border-2 border-dashed border-indigo-200 bg-indigo-50/30 hover:bg-indigo-50/70 hover:border-indigo-400 rounded-xl px-4 py-5 cursor-pointer transition">
+              <label class="block text-sm font-medium text-slate-700 mb-1">3. 上传售后凭证（图片/视频，可多选，自动压缩）</label>
+              <label class="flex flex-col items-center justify-center gap-2 border-2 border-dashed border-indigo-200 bg-indigo-50/30 hover:bg-indigo-50/70 hover:border-indigo-400 rounded-xl px-4 py-5 cursor-pointer transition" :class="asCompressing ? 'opacity-70 pointer-events-none' : ''">
                 <span class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium shadow-sm transition">
                   <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M12 4v12m0-12l-4 4m4-4l4 4"/></svg>
-                  选择售后凭证文件
+                  {{ asCompressing ? '正在压缩...' : '选择售后凭证文件' }}
                 </span>
-                <span class="text-xs text-slate-500">支持图片或视频格式，可一次选择多个文件</span>
-                <input ref="asFileInput" type="file" multiple accept="image/*,video/*" @change="onAsFilesChange" class="hidden" />
+                <span class="text-xs text-slate-500">{{ asCompressing ? asCompressText : '支持图片或视频格式，上传前自动压缩' }}</span>
+                <input ref="asFileInput" type="file" multiple accept="image/*,video/*" @change="onAsFilesChange" class="hidden" :disabled="asCompressing" />
               </label>
               <div v-if="asForm.files.length" class="mt-2.5 space-y-1.5">
                 <div class="flex items-center justify-between text-xs text-slate-500">
                   <span>已选择 {{ asForm.files.length }} 个文件</span>
-                  <button type="button" @click="clearAsFiles" class="text-red-500 hover:underline">清空</button>
+                  <button type="button" @click="clearAsFiles" class="text-red-500 hover:underline" :disabled="asCompressing">清空</button>
                 </div>
                 <div class="flex flex-wrap gap-2">
-                  <span v-for="(f, idx) in asForm.files" :key="`${f.name}-${idx}`" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-xs text-slate-700">
-                    <span class="max-w-[180px] truncate">{{ f.name }}</span>
+                  <span v-for="(item, idx) in asForm.files" :key="`${item.name}-${idx}`" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-xs text-slate-700">
+                    <span class="max-w-[180px] truncate">{{ item.name }}</span>
+                    <span class="text-emerald-600 shrink-0">{{ item.sizeLabel }}</span>
                     <button type="button" @click="removeAsFile(idx)" class="text-slate-400 hover:text-red-500 font-bold leading-none">×</button>
                   </span>
                 </div>
               </div>
             </div>
-            <button class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm transition">提交售后申请</button>
+            <button :disabled="asCompressing" class="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm transition">{{ asCompressing ? '压缩中，请稍候...' : '提交售后申请' }}</button>
           </template>
         </form>
         <div class="bg-white rounded-xl shadow-sm border overflow-x-auto">
@@ -576,9 +581,13 @@ createApp({
       dashboard: { orders_7d: 0, orders_30d: 0, incomplete_count: 0, max_incomplete_orders: 3, tier_level: '', contact_person: '', balance: 0, upcoming_flights: [], pending_items: [], recent_tickets: [] },
       orders: [], allOrders: [], showOrderForm: false,
       orderForm: { first_name: '', last_name: '', category: '蓝宝石', departure_date: '', departure_location: '', arrival_location: '', airline: '', file: null },
+      orderCompressing: false,
+      orderFileMeta: '',
       orderFilter: { keyword: '', status: '', airline: '' },
       tickets: [],
       asForm: { order_id: '', reason: '', files: [] },
+      asCompressing: false,
+      asCompressText: '',
       pwdForm: { old_password: '', new_password: '' },
       subForm: { username: '', display_name: '', password: '' },
       subaccounts: [], auditLogs: [],
@@ -658,16 +667,213 @@ createApp({
     async loadAllOrders() {
       this.allOrders = await this.api('/api/orders');
     },
+    formatBytes(bytes) {
+      if (!bytes || bytes <= 0) return '0 B';
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    },
+    async compressImage(file, maxDim = 1600, quality = 0.78) {
+      const loadImg = (f) => new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(f);
+        const img = new Image();
+        img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+        img.onerror = (err) => { URL.revokeObjectURL(url); reject(err); };
+        img.src = url;
+      });
+      const img = await loadImg(file);
+      const drawToBlob = (dim, q) => new Promise((resolve) => {
+        let { width, height } = img;
+        if (width > dim || height > dim) {
+          const ratio = Math.min(dim / width, dim / height);
+          width = Math.max(1, Math.round(width * ratio));
+          height = Math.max(1, Math.round(height * ratio));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        canvas.toBlob((b) => resolve(b), 'image/jpeg', q);
+      });
+      let blob = await drawToBlob(maxDim, quality);
+      if (blob && blob.size > 1.5 * 1024 * 1024) {
+        const smaller = await drawToBlob(1280, 0.6);
+        if (smaller && smaller.size < blob.size) blob = smaller;
+      }
+      if (!blob || blob.size >= file.size) return file;
+      const baseName = (file.name || 'image').replace(/\.[^.]+$/, '');
+      return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg', lastModified: Date.now() });
+    },
+    async compressVideo(file, maxDim = 960, videoBitrate = 1000000) {
+      if (typeof MediaRecorder === 'undefined' || !HTMLCanvasElement.prototype.captureStream) {
+        return file;
+      }
+      const mimeCandidates = [
+        'video/webm;codecs=vp9,opus',
+        'video/webm;codecs=vp8,opus',
+        'video/webm',
+        'video/mp4'
+      ];
+      const mimeType = mimeCandidates.find(m => {
+        try { return MediaRecorder.isTypeSupported(m); } catch { return false; }
+      });
+      if (!mimeType) return file;
+
+      const url = URL.createObjectURL(file);
+      const video = document.createElement('video');
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = 'auto';
+      video.src = url;
+
+      try {
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('video metadata timeout')), 15000);
+          video.onloadedmetadata = () => { clearTimeout(timer); resolve(); };
+          video.onerror = () => { clearTimeout(timer); reject(new Error('video load error')); };
+        });
+
+        let w = video.videoWidth || 640;
+        let h = video.videoHeight || 360;
+        const maxEdge = Math.max(w, h);
+        // 已经很小且分辨率不高时跳过重编码，避免耗时或变大
+        if (file.size <= 1.5 * 1024 * 1024 && maxEdge <= maxDim) {
+          return file;
+        }
+        if (maxEdge > maxDim) {
+          const ratio = maxDim / maxEdge;
+          w = Math.max(2, Math.round((w * ratio) / 2) * 2);
+          h = Math.max(2, Math.round((h * ratio) / 2) * 2);
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        const canvasStream = canvas.captureStream(24);
+        const tracks = [...canvasStream.getVideoTracks()];
+        // 尝试保留原视频音轨
+        try {
+          const vStream = video.captureStream ? video.captureStream() : (video.mozCaptureStream ? video.mozCaptureStream() : null);
+          if (vStream) {
+            vStream.getAudioTracks().forEach(t => tracks.push(t));
+          }
+        } catch {}
+
+        const combined = new MediaStream(tracks);
+        const chunks = [];
+        const recorder = new MediaRecorder(combined, {
+          mimeType,
+          videoBitsPerSecond: videoBitrate,
+          audioBitsPerSecond: 64000
+        });
+        recorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
+
+        const donePromise = new Promise((resolve, reject) => {
+          recorder.onstop = () => resolve();
+          recorder.onerror = (ev) => reject(ev.error || new Error('record error'));
+        });
+
+        let rafId = null;
+        const renderFrame = () => {
+          if (video.paused || video.ended) return;
+          ctx.drawImage(video, 0, 0, w, h);
+          rafId = requestAnimationFrame(renderFrame);
+        };
+
+        await video.play();
+        recorder.start(250);
+        renderFrame();
+
+        await new Promise((resolve) => {
+          const maxWaitMs = Math.min(Math.max((video.duration || 30) * 1000 + 8000, 15000), 180000);
+          const safetyTimer = setTimeout(() => { try { video.pause(); } catch {} resolve(); }, maxWaitMs);
+          video.onended = () => { clearTimeout(safetyTimer); resolve(); };
+        });
+        if (rafId) cancelAnimationFrame(rafId);
+        ctx.drawImage(video, 0, 0, w, h);
+        if (recorder.state !== 'inactive') recorder.stop();
+        await donePromise;
+
+        const outType = mimeType.split(';')[0];
+        const blob = new Blob(chunks, { type: outType });
+        if (!blob.size || blob.size >= file.size) return file;
+        const ext = outType.includes('mp4') ? 'mp4' : 'webm';
+        const baseName = (file.name || 'video').replace(/\.[^.]+$/, '');
+        return new File([blob], `${baseName}.${ext}`, { type: outType, lastModified: Date.now() });
+      } catch (e) {
+        return file;
+      } finally {
+        try { video.pause(); } catch {}
+        video.removeAttribute('src');
+        URL.revokeObjectURL(url);
+      }
+    },
+    async compressMediaFile(file) {
+      if (!file) return null;
+      const originalSize = file.size;
+      let result = file;
+      try {
+        if (file.type && file.type.startsWith('image/')) {
+          result = await this.compressImage(file);
+        } else if (file.type && file.type.startsWith('video/')) {
+          result = await this.compressVideo(file);
+        }
+      } catch (e) {
+        result = file;
+      }
+      const sizeLabel = result.size < originalSize
+        ? `${this.formatBytes(originalSize)} → ${this.formatBytes(result.size)}`
+        : this.formatBytes(result.size);
+      return {
+        file: result,
+        name: result.name,
+        originalSize,
+        size: result.size,
+        sizeLabel
+      };
+    },
+    async onOrderFileChange(e) {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      this.errorMsg = '';
+      this.orderCompressing = true;
+      this.orderFileMeta = '';
+      try {
+        const res = await this.compressMediaFile(f);
+        this.orderForm.file = res.file;
+        this.orderFileMeta = res.sizeLabel;
+      } finally {
+        this.orderCompressing = false;
+        e.target.value = '';
+      }
+    },
     clearOrderFile() {
       this.orderForm.file = null;
+      this.orderFileMeta = '';
       if (this.$refs.orderFileInput) this.$refs.orderFileInput.value = '';
     },
-    onAsFilesChange(e) {
+    async onAsFilesChange(e) {
       const incoming = Array.from(e.target.files || []);
-      if (incoming.length) {
-        this.asForm.files = this.asForm.files.concat(incoming);
-      }
       e.target.value = '';
+      if (!incoming.length) return;
+      this.errorMsg = '';
+      this.asCompressing = true;
+      try {
+        for (let i = 0; i < incoming.length; i++) {
+          const f = incoming[i];
+          const isVideo = f.type && f.type.startsWith('video/');
+          this.asCompressText = `正在压缩第 ${i + 1}/${incoming.length} 个${isVideo ? '视频（需按播放时长处理）' : '图片'}：${f.name}`;
+          const res = await this.compressMediaFile(f);
+          if (res) this.asForm.files.push(res);
+        }
+      } finally {
+        this.asCompressing = false;
+        this.asCompressText = '';
+      }
     },
     removeAsFile(idx) {
       this.asForm.files.splice(idx, 1);
@@ -677,6 +883,7 @@ createApp({
       if (this.$refs.asFileInput) this.$refs.asFileInput.value = '';
     },
     async submitOrder(isDraft) {
+      if (this.orderCompressing) return;
       this.errorMsg = ''; this.notice = '';
       try {
         const fd = new FormData();
@@ -687,6 +894,7 @@ createApp({
         this.notice = '订单已保存';
         this.showOrderForm = false;
         this.orderForm = { first_name: '', last_name: '', category: '蓝宝石', departure_date: '', departure_location: '', arrival_location: '', airline: '', file: null };
+        this.orderFileMeta = '';
         if (this.$refs.orderFileInput) this.$refs.orderFileInput.value = '';
         await Promise.all([this.loadOrders(), this.loadAllOrders(), this.loadDashboard()]);
       } catch (e) { this.errorMsg = e.message; }
@@ -696,12 +904,13 @@ createApp({
       this.tickets = list.map(t => ({ ...t, _refund: 0, _note: '' }));
     },
     async submitAfterSales() {
+      if (this.asCompressing) return;
       this.errorMsg = ''; this.notice = '';
       try {
         const fd = new FormData();
         fd.append('order_id', this.asForm.order_id);
         fd.append('reason', this.asForm.reason);
-        this.asForm.files.forEach(f => fd.append('files', f));
+        this.asForm.files.forEach(item => fd.append('files', item.file));
         await this.api('/api/after-sales', { method: 'POST', body: fd });
         this.notice = '售后申请已提交，关联订单状态已更新为【售后中】';
         this.asForm = { order_id: '', reason: '', files: [] };
