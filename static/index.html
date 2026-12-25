@@ -2480,10 +2480,10 @@ createApp({
         this.user = me;
         if (this.user.role === 'admin') {
           this.tab = 'admin_orders';
-          await Promise.allSettled([this.loadOrders(), this.loadArchivedOrders(), this.loadTickets(), this.loadAdminData(), this.loadAdminAuditLogs()]);
+          await Promise.allSettled([this.loadOrders()]);
         } else {
           this.tab = 'dashboard';
-          await Promise.allSettled([this.loadDashboard(), this.loadOrders(), this.loadAllOrders(), this.loadArchivedOrders(), this.loadTickets(), this.loadAccountData(), this.loadPendingAnnouncements(), this.loadAnnouncementHistory()]);
+          await Promise.allSettled([this.loadDashboard(), this.loadPendingAnnouncements()]);
         }
       } finally {
         this.$nextTick(() => { this._bootstrapping = false; });
