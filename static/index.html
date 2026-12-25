@@ -227,8 +227,8 @@
     }
     .dropzone:hover { border-color: var(--accent); background: var(--accent-soft); }
 
-    .safe-main-pb { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px)); }
-    @media (min-width: 768px) { .safe-main-pb { padding-bottom: 2.5rem; } }
+    .safe-main-pb { padding-bottom: calc(6.5rem + env(safe-area-inset-bottom, 0px)) !important; }
+    @media (min-width: 768px) { .safe-main-pb { padding-bottom: 2.5rem !important; } }
 
     [v-cloak] { display: none; }
   </style>
@@ -372,7 +372,7 @@
     </aside>
 
     <!-- 主内容区 -->
-    <main class="flex-1 min-w-0 px-4 py-5 md:px-8 md:py-7 safe-main-pb">
+    <main class="flex-1 min-w-0 px-4 pt-5 md:px-8 md:pt-7 safe-main-pb">
       <div class="mx-auto max-w-6xl space-y-5">
         <!-- 全局上传 / 保存进度条 -->
         <div v-if="uploadState.active" class="panel border-[#c5dbe5] bg-[#f4f9fb] px-4 py-3 text-brand text-sm space-y-2">
