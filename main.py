@@ -2,6 +2,7 @@ import base64
 import hashlib
 import hmac
 import json
+import mimetypes
 import os
 import secrets
 import shutil
@@ -10,7 +11,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import (
@@ -20,6 +21,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     Text,
     create_engine,
@@ -256,6 +258,16 @@ class SecurityAlert(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class UploadedFile(Base):
+    __tablename__ = "uploaded_files"
+    id = Column(Integer, primary_key=True, index=True)
+    filename = Column(String(128), unique=True, nullable=False, index=True)
+    content_type = Column(String(128), default="application/octet-stream")
+    data = Column(LargeBinary, nullable=False)
+    size = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 Base.metadata.create_all(bind=engine)
 
 
@@ -375,19 +387,44 @@ def get_max_incomplete(db: Session) -> int:
     return int(cfg.value) if cfg and cfg.value.isdigit() else 3
 
 
-def save_upload_file(upload: UploadFile) -> str:
+def save_upload_file(upload: UploadFile, db: Session) -> str:
     ext = os.path.splitext(upload.filename or "")[1].lower()
     filename = f"{uuid.uuid4().hex}{ext}"
-    path = os.path.join(UPLOAD_DIR, filename)
-    with open(path, "wb") as f:
-        shutil.copyfileobj(upload.file, f)
+    raw_bytes = upload.file.read()
+    guessed_type, _ = mimetypes.guess_type(filename)
+    content_type = upload.content_type or guessed_type or "application/octet-stream"
+    db.add(
+        UploadedFile(
+            filename=filename,
+            content_type=content_type,
+            data=raw_bytes,
+            size=len(raw_bytes),
+        )
+    )
+    db.commit()
     return f"/uploads/{filename}"
 
 
 # ==================== FastAPI 实例与静态托管 ====================
 app = FastAPI(title="magicfly studio", version="1.0.0")
-if os.path.isdir(UPLOAD_DIR):
-    app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
+
+
+@app.get("/uploads/{filename}")
+def serve_uploaded_file(filename: str, db: Session = Depends(get_db)):
+    safe_name = os.path.basename(filename)
+    if safe_name != filename:
+        raise HTTPException(status_code=400, detail="非法文件名")
+    record = db.query(UploadedFile).filter_by(filename=safe_name).first()
+    if record:
+        return Response(
+            content=bytes(record.data),
+            media_type=record.content_type or "application/octet-stream",
+            headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        )
+    disk_path = os.path.join(UPLOAD_DIR, safe_name)
+    if os.path.isfile(disk_path):
+        return FileResponse(disk_path)
+    raise HTTPException(status_code=404, detail="文件不存在")
 
 
 # ==================== 请求 Schema ====================
@@ -788,7 +825,7 @@ def create_order(
                 detail=f"待完善信息的订单已达上限（当前 {current_incomplete}/{max_n}），请先补全现有订单后再提交新订单。",
             )
 
-    attach_path = save_upload_file(attachment) if attachment and attachment.filename else ""
+    attach_path = save_upload_file(attachment, db) if attachment and attachment.filename else ""
     order_no = f"OW{datetime.utcnow().strftime('%Y%m%d%H%M%S')}{secrets.randbelow(900)+100}"
     order = Order(
         order_no=order_no,
@@ -886,7 +923,7 @@ def create_after_sales(
         record_security_alert(db, user, f"POST /api/after-sales (order {order_id})", f"用户 [{user.username}] 越权为他人订单 #{order_id} 申请售后")
         raise HTTPException(status_code=403, detail="无权对该订单申请售后，已记录告警")
 
-    paths = [save_upload_file(f) for f in files if f and f.filename]
+    paths = [save_upload_file(f, db) for f in files if f and f.filename]
     ticket_no = f"AS{datetime.utcnow().strftime('%Y%m%d%H%M%S')}{secrets.randbelow(900)+100}"
     ticket = AfterSalesTicket(
         ticket_no=ticket_no,
