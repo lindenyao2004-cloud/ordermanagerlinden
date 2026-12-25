@@ -1015,7 +1015,10 @@
                       <option v-for="s in meta.order_statuses" :key="s" :value="s">{{ s }}</option>
                     </select>
                     <button @click="openAdminOrderDetail(o)" class="btn btn-soft btn-sm shrink-0 min-h-[42px]">详情</button>
-                    <button v-if="o.can_archive && !o.is_archived" @click="archiveOrder(o)" class="btn btn-dark btn-sm shrink-0 min-h-[42px]">归档</button>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button @click="adminArchiveOrder(o, true)" class="btn btn-dark btn-sm flex-1 min-h-[40px]">归档</button>
+                    <button @click="adminHideOrder(o, true)" class="btn btn-danger btn-sm flex-1 min-h-[40px]">隐藏</button>
                   </div>
                   <div v-if="o.attachment_path">
                     <a :href="o.attachment_path" target="_blank" class="text-brand hover:underline text-xs font-medium">查看附件</a>
@@ -1071,7 +1074,8 @@
                       </td>
                       <td class="whitespace-nowrap space-x-2">
                         <button @click="openAdminOrderDetail(o)" class="text-brand hover:underline text-xs font-medium">详情</button>
-                        <button v-if="o.can_archive && !o.is_archived" @click="archiveOrder(o)" class="text-[#12191e] hover:underline text-xs font-medium">归档</button>
+                        <button @click="adminArchiveOrder(o, true)" class="text-[#12191e] hover:underline text-xs font-medium">归档</button>
+                        <button @click="adminHideOrder(o, true)" class="text-[#b42318] hover:underline text-xs font-medium">隐藏</button>
                       </td>
                     </tr>
                   </tbody>
@@ -1086,7 +1090,7 @@
           <div class="flex flex-wrap items-end justify-between gap-2">
             <div>
               <h1 class="text-xl md:text-2xl font-semibold tracking-tight">归档订单</h1>
-              <p class="mt-0.5 text-sm text-[#55626b]">飞行完成 7 天后且非售后中的已归档订单，点击可查看全部详细信息</p>
+              <p class="mt-0.5 text-sm text-[#55626b]">「归档」仅影响管理员视图（客户仍可见）；「隐藏」则对管理员归档且客户直接不可见</p>
             </div>
             <button @click="loadArchivedOrders" class="btn btn-soft btn-sm">刷新</button>
           </div>
@@ -1101,15 +1105,23 @@
                       <div class="font-semibold text-[#12191e]">{{ o.first_name }} {{ o.last_name }} <span class="text-xs font-normal text-[#76838c]">#{{ o.account_id }}</span></div>
                       <div class="text-xs font-mono tabular text-[#76838c] mt-0.5">{{ o.order_no }}</div>
                     </div>
-                    <span class="badge badge-muted shrink-0">已归档</span>
+                    <div class="flex flex-col items-end gap-1 shrink-0">
+                      <span v-if="o.is_hidden" class="badge badge-danger">已隐藏 · 客户不可见</span>
+                      <span v-else-if="o.admin_archived" class="badge badge-warn">仅管理员归档</span>
+                      <span v-else class="badge badge-muted">客户归档</span>
+                    </div>
                   </div>
                   <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-[#4d5a63]">
                     <div><span class="text-[#76838c]">类别：</span>{{ o.category }}</div>
                     <div><span class="text-[#76838c]">起飞：</span><span class="tabular">{{ o.departure_date || '-' }}</span></div>
                     <div class="col-span-2"><span class="text-[#76838c]">行程：</span>{{ o.departure_location || '-' }} → {{ o.arrival_location || '-' }}</div>
-                    <div class="col-span-2"><span class="text-[#76838c]">归档：</span><span class="tabular">{{ (o.archived_at || '').slice(0,19).replace('T',' ') || '-' }}</span> ({{ o.archived_by || '-' }})</div>
+                    <div class="col-span-2"><span class="text-[#76838c]">时间：</span><span class="tabular">{{ ((o.is_hidden ? o.hidden_at : (o.admin_archived ? o.admin_archived_at : o.archived_at)) || '').slice(0,19).replace('T',' ') || '-' }}</span> ({{ (o.is_hidden ? o.hidden_by : (o.admin_archived ? o.admin_archived_by : o.archived_by)) || '-' }})</div>
                   </div>
-                  <button @click="openArchivedOrderDetail(o)" class="btn btn-soft btn-sm w-full">查看全部详情</button>
+                  <div class="flex flex-wrap gap-2">
+                    <button @click="openArchivedOrderDetail(o)" class="btn btn-soft btn-sm flex-1">查看全部详情</button>
+                    <button v-if="o.is_hidden" @click="adminHideOrder(o, false)" class="btn btn-primary btn-sm flex-1">取消隐藏</button>
+                    <button v-if="o.admin_archived || o.is_archived" @click="adminArchiveOrder(o, false)" class="btn btn-dark btn-sm flex-1">取消归档</button>
+                  </div>
                 </div>
               </div>
               <div class="hidden md:block overflow-x-auto">
@@ -1124,7 +1136,8 @@
                       <th>常旅客卡号</th>
                       <th>行程</th>
                       <th>起飞日期</th>
-                      <th>归档时间</th>
+                      <th>归档类型</th>
+                      <th>操作时间</th>
                       <th>操作</th>
                     </tr>
                   </thead>
@@ -1138,9 +1151,16 @@
                       <td class="font-mono text-xs tabular">{{ o.frequent_flyer_no || '-' }}</td>
                       <td>{{ o.departure_location || '-' }} → {{ o.arrival_location || '-' }}</td>
                       <td class="tabular">{{ o.departure_date || '-' }}</td>
-                      <td class="text-xs tabular text-[#76838c] whitespace-nowrap">{{ (o.archived_at || '').slice(0,19).replace('T',' ') || '-' }}</td>
                       <td class="whitespace-nowrap">
+                        <span v-if="o.is_hidden" class="badge badge-danger">已隐藏 · 客户不可见</span>
+                        <span v-else-if="o.admin_archived" class="badge badge-warn">仅管理员归档</span>
+                        <span v-else class="badge badge-muted">客户归档</span>
+                      </td>
+                      <td class="text-xs tabular text-[#76838c] whitespace-nowrap">{{ ((o.is_hidden ? o.hidden_at : (o.admin_archived ? o.admin_archived_at : o.archived_at)) || '').slice(0,19).replace('T',' ') || '-' }}</td>
+                      <td class="whitespace-nowrap space-x-2">
                         <button @click="openArchivedOrderDetail(o)" class="text-brand hover:underline text-xs font-medium">查看全部详情</button>
+                        <button v-if="o.is_hidden" @click="adminHideOrder(o, false)" class="text-[#166534] hover:underline text-xs font-medium">取消隐藏</button>
+                        <button v-if="o.admin_archived || o.is_archived" @click="adminArchiveOrder(o, false)" class="text-[#12191e] hover:underline text-xs font-medium">取消归档</button>
                       </td>
                     </tr>
                   </tbody>
@@ -1954,6 +1974,32 @@ createApp({
       await this.runWithUploadStatus('正在归档订单...', async () => {
         await this.api(`/api/orders/${o.id}/archive`, { method: 'POST' });
         await Promise.all([this.loadOrders(), this.loadArchivedOrders(), this.user.role === 'admin' ? this.loadAdminAuditLogs() : this.loadAllOrders()]);
+      });
+    },
+    async adminArchiveOrder(o, archived = true) {
+      const msg = archived
+        ? `确定将订单 ${o.order_no} 归档吗？仅影响管理员视图，客户仍可正常看到此订单。`
+        : `确定将订单 ${o.order_no} 取消归档吗？`;
+      if (!confirm(msg)) return;
+      await this.runWithUploadStatus(archived ? '正在归档订单...' : '正在取消归档...', async () => {
+        await this.api(`/api/admin/orders/${o.id}/archive`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ archived })
+        });
+        await Promise.all([this.loadOrders(), this.loadArchivedOrders(), this.loadAdminAuditLogs()]);
+      });
+    },
+    async adminHideOrder(o, hidden = true) {
+      const msg = hidden
+        ? `确定隐藏订单 ${o.order_no} 吗？隐藏后订单将归档到管理员「归档订单」，且客户将直接看不见此订单。`
+        : `确定取消隐藏订单 ${o.order_no} 吗？取消后客户将恢复可见。`;
+      if (!confirm(msg)) return;
+      await this.runWithUploadStatus(hidden ? '正在隐藏订单...' : '正在取消隐藏...', async () => {
+        await this.api(`/api/admin/orders/${o.id}/hide`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ hidden })
+        });
+        await Promise.all([this.loadOrders(), this.loadArchivedOrders(), this.loadAdminAuditLogs()]);
       });
     },
     openArchivedOrderDetail(o) {

@@ -602,6 +602,14 @@ class AfterSalesNotesReq(BaseModel):
     aftersales_specialist_note: Optional[str] = None
 
 
+class AdminOrderArchiveReq(BaseModel):
+    archived: bool = True
+
+
+class AdminOrderHideReq(BaseModel):
+    hidden: bool = True
+
+
 class AnnouncementCreateReq(BaseModel):
     title: str
     content: str
@@ -760,10 +768,14 @@ def customer_dashboard(user: User = Depends(get_current_user), db: Session = Dep
     week_ago = now - timedelta(days=7)
     month_ago = now - timedelta(days=30)
 
-    orders_7d = db.query(func.count(Order.id)).filter(Order.account_id == acc_id, Order.created_at >= week_ago).scalar() or 0
-    orders_30d = db.query(func.count(Order.id)).filter(Order.account_id == acc_id, Order.created_at >= month_ago).scalar() or 0
-    incomplete_orders = (
-        db.query(Order).filter(Order.account_id == acc_id, Order.status == "待完善信息").order_by(Order.created_at.desc()).all()
+    all_acc_orders = db.query(Order).filter(Order.account_id == acc_id).all()
+    visible_orders = [o for o in all_acc_orders if not from_json(o.extra_data).get("is_hidden")]
+    orders_7d = sum(1 for o in visible_orders if o.created_at and o.created_at >= week_ago)
+    orders_30d = sum(1 for o in visible_orders if o.created_at and o.created_at >= month_ago)
+    incomplete_orders = sorted(
+        [o for o in visible_orders if o.status == "待完善信息"],
+        key=lambda x: x.created_at or now,
+        reverse=True,
     )
     active_tickets = (
         db.query(AfterSalesTicket)
@@ -779,15 +791,10 @@ def customer_dashboard(user: User = Depends(get_current_user), db: Session = Dep
         .all()
     )
 
-    candidate_flights = (
-        db.query(Order)
-        .filter(
-            Order.account_id == acc_id,
-            Order.departure_date != "",
-            Order.status.notin_(["已出行", "售后完成", "售后中"]),
-        )
-        .all()
-    )
+    candidate_flights = [
+        o for o in visible_orders
+        if (o.departure_date or "").strip() != "" and o.status not in ("已出行", "售后完成", "售后中")
+    ]
     upcoming_flights = []
     for o in candidate_flights:
         try:
@@ -911,6 +918,12 @@ def serialize_order(o: Order):
         "is_archived": bool(extra.get("is_archived")),
         "archived_at": extra.get("archived_at") or "",
         "archived_by": extra.get("archived_by") or "",
+        "admin_archived": bool(extra.get("admin_archived")),
+        "admin_archived_at": extra.get("admin_archived_at") or "",
+        "admin_archived_by": extra.get("admin_archived_by") or "",
+        "is_hidden": bool(extra.get("is_hidden")),
+        "hidden_at": extra.get("hidden_at") or "",
+        "hidden_by": extra.get("hidden_by") or "",
         "can_archive": can_archive_order(o),
         "editable_fields": get_order_editable_fields(o),
         "extra_data": extra,
@@ -946,10 +959,18 @@ def list_orders(
             | (Order.arrival_location.like(kw))
         )
     items = [serialize_order(o) for o in q.order_by(Order.created_at.desc()).all()]
-    if archived == "true":
-        items = [i for i in items if i["is_archived"]]
-    elif archived == "false":
-        items = [i for i in items if not i["is_archived"]]
+    if user.role == "admin":
+        if archived == "true":
+            items = [i for i in items if i["is_archived"] or i["admin_archived"] or i["is_hidden"]]
+        elif archived == "false":
+            items = [i for i in items if not (i["is_archived"] or i["admin_archived"] or i["is_hidden"])]
+    else:
+        # 隐藏订单对客户完全不可见；管理员归档不影响客户
+        items = [i for i in items if not i["is_hidden"]]
+        if archived == "true":
+            items = [i for i in items if i["is_archived"]]
+        elif archived == "false":
+            items = [i for i in items if not i["is_archived"]]
     return items
 
 
@@ -958,9 +979,12 @@ def get_order(order_id: int, user: User = Depends(get_current_user), db: Session
     o = db.query(Order).filter_by(id=order_id).first()
     if not o:
         raise HTTPException(status_code=404, detail="订单不存在")
-    if user.role != "admin" and o.account_id != get_account_id(user):
-        record_security_alert(db, user, f"/api/orders/{order_id}", f"用户 [{user.username}] 越权尝试访问订单 #{order_id}")
-        raise HTTPException(status_code=403, detail="无权访问该订单，此行为已被记录并上报管理员")
+    if user.role != "admin":
+        if o.account_id != get_account_id(user):
+            record_security_alert(db, user, f"/api/orders/{order_id}", f"用户 [{user.username}] 越权尝试访问订单 #{order_id}")
+            raise HTTPException(status_code=403, detail="无权访问该订单，此行为已被记录并上报管理员")
+        if from_json(o.extra_data).get("is_hidden"):
+            raise HTTPException(status_code=404, detail="订单不存在")
     return serialize_order(o)
 
 
@@ -969,21 +993,95 @@ def archive_order(order_id: int, request: Request, user: User = Depends(get_curr
     o = db.query(Order).filter_by(id=order_id).first()
     if not o:
         raise HTTPException(status_code=404, detail="订单不存在")
-    if user.role != "admin" and o.account_id != get_account_id(user):
-        record_security_alert(db, user, f"POST /api/orders/{order_id}/archive", f"用户 [{user.username}] 越权尝试归档订单 #{order_id}")
-        raise HTTPException(status_code=403, detail="无权归档该订单，此行为已被记录并上报管理员")
     extra = from_json(o.extra_data)
-    if extra.get("is_archived"):
+    if user.role != "admin":
+        if o.account_id != get_account_id(user):
+            record_security_alert(db, user, f"POST /api/orders/{order_id}/archive", f"用户 [{user.username}] 越权尝试归档订单 #{order_id}")
+            raise HTTPException(status_code=403, detail="无权归档该订单，此行为已被记录并上报管理员")
+        if extra.get("is_hidden"):
+            raise HTTPException(status_code=404, detail="订单不存在")
+        if extra.get("is_archived"):
+            return serialize_order(o)
+        if not can_archive_order(o):
+            raise HTTPException(status_code=400, detail="仅飞行完成 7 天后且非售后中的订单可以归档")
+        extra["is_archived"] = True
+        extra["archived_at"] = datetime.utcnow().isoformat()
+        extra["archived_by"] = user.username
+        o.extra_data = to_json(extra)
+        db.commit()
+        db.refresh(o)
+        log_audit(db, user, "归档订单", f"归档订单 {o.order_no}（{o.first_name} {o.last_name}）", request=request)
         return serialize_order(o)
-    if not can_archive_order(o):
-        raise HTTPException(status_code=400, detail="仅飞行完成 7 天后且非售后中的订单可以归档")
-    extra["is_archived"] = True
-    extra["archived_at"] = datetime.utcnow().isoformat()
-    extra["archived_by"] = user.username
+
+    # 管理员调用此接口时执行管理员归档（不影响客户视图）
+    extra["admin_archived"] = True
+    extra["admin_archived_at"] = datetime.utcnow().isoformat()
+    extra["admin_archived_by"] = user.username
     o.extra_data = to_json(extra)
     db.commit()
     db.refresh(o)
-    log_audit(db, user, "归档订单", f"归档订单 {o.order_no}（{o.first_name} {o.last_name}）", request=request)
+    log_audit(db, user, "管理员归档订单", f"归档订单 {o.order_no}（仅影响管理员，客户仍可见）", request=request)
+    return serialize_order(o)
+
+
+@app.post("/api/admin/orders/{order_id}/archive")
+def admin_toggle_order_archive(
+    order_id: int,
+    req: AdminOrderArchiveReq,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    o = db.query(Order).filter_by(id=order_id).first()
+    if not o:
+        raise HTTPException(status_code=404, detail="订单不存在")
+    extra = from_json(o.extra_data)
+    if req.archived:
+        extra["admin_archived"] = True
+        extra["admin_archived_at"] = datetime.utcnow().isoformat()
+        extra["admin_archived_by"] = admin.username
+        action, detail = "管理员归档订单", f"将订单 {o.order_no} 归档（仅影响管理员视图）"
+    else:
+        extra["admin_archived"] = False
+        extra["admin_archived_at"] = ""
+        extra["admin_archived_by"] = ""
+        extra["is_archived"] = False
+        extra["archived_at"] = ""
+        extra["archived_by"] = ""
+        action, detail = "管理员取消归档", f"将订单 {o.order_no} 移出归档订单"
+    o.extra_data = to_json(extra)
+    db.commit()
+    db.refresh(o)
+    log_audit(db, admin, action, detail, request=request)
+    return serialize_order(o)
+
+
+@app.post("/api/admin/orders/{order_id}/hide")
+def admin_toggle_order_hide(
+    order_id: int,
+    req: AdminOrderHideReq,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    o = db.query(Order).filter_by(id=order_id).first()
+    if not o:
+        raise HTTPException(status_code=404, detail="订单不存在")
+    extra = from_json(o.extra_data)
+    if req.hidden:
+        extra["is_hidden"] = True
+        extra["hidden_at"] = datetime.utcnow().isoformat()
+        extra["hidden_by"] = admin.username
+        action, detail = "管理员隐藏订单", f"隐藏订单 {o.order_no}（管理员归档，客户不可见）"
+    else:
+        extra["is_hidden"] = False
+        extra["hidden_at"] = ""
+        extra["hidden_by"] = ""
+        action, detail = "管理员取消隐藏", f"取消隐藏订单 {o.order_no}（恢复客户可见）"
+    o.extra_data = to_json(extra)
+    db.commit()
+    db.refresh(o)
+    log_audit(db, admin, action, detail, request=request)
     return serialize_order(o)
 
 
@@ -1064,9 +1162,12 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
     o = db.query(Order).filter_by(id=order_id).first()
     if not o:
         raise HTTPException(status_code=404, detail="订单不存在")
-    if user.role != "admin" and o.account_id != get_account_id(user):
-        record_security_alert(db, user, f"PUT /api/orders/{order_id}", f"用户 [{user.username}] 越权尝试修改订单 #{order_id}")
-        raise HTTPException(status_code=403, detail="无权修改该订单，此行为已被记录并上报管理员")
+    if user.role != "admin":
+        if o.account_id != get_account_id(user):
+            record_security_alert(db, user, f"PUT /api/orders/{order_id}", f"用户 [{user.username}] 越权尝试修改订单 #{order_id}")
+            raise HTTPException(status_code=403, detail="无权修改该订单，此行为已被记录并上报管理员")
+        if from_json(o.extra_data).get("is_hidden"):
+            raise HTTPException(status_code=404, detail="订单不存在")
 
     old_status = o.status
     allowed_fields = set(get_order_editable_fields(o))
@@ -1114,10 +1215,19 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
     if req.extra_data is not None:
         safe_extra = dict(req.extra_data)
         if user.role != "admin":
-            safe_extra.pop("editable_fields", None)
-            safe_extra.pop("is_archived", None)
-            safe_extra.pop("archived_at", None)
-            safe_extra.pop("archived_by", None)
+            for k in (
+                "editable_fields",
+                "is_archived",
+                "archived_at",
+                "archived_by",
+                "admin_archived",
+                "admin_archived_at",
+                "admin_archived_by",
+                "is_hidden",
+                "hidden_at",
+                "hidden_by",
+            ):
+                safe_extra.pop(k, None)
         merged_extra.update(safe_extra)
 
     if req.editable_fields is not None:
@@ -1175,6 +1285,11 @@ def list_after_sales(user: User = Depends(get_current_user), db: Session = Depen
     orders_map = {}
     if order_ids:
         orders_map = {o.id: o for o in db.query(Order).filter(Order.id.in_(order_ids)).all()}
+    if user.role != "admin":
+        tickets = [
+            t for t in tickets
+            if t.order_id not in orders_map or not from_json(orders_map[t.order_id].extra_data).get("is_hidden")
+        ]
     return [serialize_ticket(t, orders_map.get(t.order_id)) for t in tickets]
 
 
@@ -1190,9 +1305,12 @@ def create_after_sales(
     order = db.query(Order).filter_by(id=order_id).first()
     if not order:
         raise HTTPException(status_code=404, detail="订单不存在")
-    if user.role != "admin" and order.account_id != get_account_id(user):
-        record_security_alert(db, user, f"POST /api/after-sales (order {order_id})", f"用户 [{user.username}] 越权为他人订单 #{order_id} 申请售后")
-        raise HTTPException(status_code=403, detail="无权对该订单申请售后，已记录告警")
+    if user.role != "admin":
+        if order.account_id != get_account_id(user):
+            record_security_alert(db, user, f"POST /api/after-sales (order {order_id})", f"用户 [{user.username}] 越权为他人订单 #{order_id} 申请售后")
+            raise HTTPException(status_code=403, detail="无权对该订单申请售后，已记录告警")
+        if from_json(order.extra_data).get("is_hidden"):
+            raise HTTPException(status_code=404, detail="订单不存在")
 
     if order.status == "售后中":
         raise HTTPException(status_code=400, detail="该订单已在售后中，请勿重复提交售后申请")
