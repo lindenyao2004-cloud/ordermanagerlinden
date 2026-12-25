@@ -499,8 +499,8 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
 
 @app.put("/api/account/profile")
 def update_account_profile(req: AccountProfileUpdateReq, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    if user.role != "customer":
-        raise HTTPException(status_code=403, detail="仅主账户可修改账户资料")
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="客户名称与对接人仅支持由管理员修改")
     if req.display_name is not None:
         user.display_name = req.display_name.strip() or user.username
     if req.contact_person is not None:
