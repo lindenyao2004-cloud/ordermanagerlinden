@@ -655,6 +655,10 @@ class AdminOrderHideReq(BaseModel):
     hidden: bool = True
 
 
+class AdminBatchDeleteAttachmentsReq(BaseModel):
+    ids: List[int]
+
+
 class AnnouncementCreateReq(BaseModel):
     title: str
     content: str
@@ -1992,6 +1996,196 @@ def admin_list_alerts(
         return {"items": [_ser(a) for a in alerts], "total": total, "page": p, "page_size": ps, "total_pages": total_pages}
     alerts = q.order_by(SecurityAlert.created_at.desc(), SecurityAlert.id.desc()).limit(200).all()
     return [_ser(a) for a in alerts]
+
+
+def _delete_attachments_by_ids(ids: List[int], db: Session) -> dict:
+    clean_ids = sorted({int(i) for i in ids if i})
+    if not clean_ids:
+        return {"deleted_count": 0, "freed_bytes": 0, "filenames": []}
+    records = (
+        db.query(UploadedFile.id, UploadedFile.filename, UploadedFile.size)
+        .filter(UploadedFile.id.in_(clean_ids))
+        .all()
+    )
+    if not records:
+        return {"deleted_count": 0, "freed_bytes": 0, "filenames": []}
+    paths_to_remove = {f"/uploads/{r.filename}" for r in records}
+    # 同步清理订单和售后工单中的附件引用，避免出现失效链接
+    orders_with_attach = db.query(Order).filter(Order.attachment_path.in_(list(paths_to_remove))).all()
+    for o in orders_with_attach:
+        o.attachment_path = ""
+    tickets = db.query(AfterSalesTicket).filter(AfterSalesTicket.attachment_paths != "[]").all()
+    for t in tickets:
+        try:
+            paths = from_json(t.attachment_paths) if (t.attachment_paths or "").startswith("[") else []
+        except Exception:
+            paths = []
+        if isinstance(paths, list):
+            new_paths = [p for p in paths if p not in paths_to_remove]
+            if len(new_paths) != len(paths):
+                t.attachment_paths = json.dumps(new_paths, ensure_ascii=False)
+    del_ids = [r.id for r in records]
+    db.query(UploadedFile).filter(UploadedFile.id.in_(del_ids)).delete(synchronize_session=False)
+    db.commit()
+    return {
+        "deleted_count": len(records),
+        "freed_bytes": sum(int(r.size or 0) for r in records),
+        "filenames": [r.filename for r in records],
+    }
+
+
+@app.get("/api/admin/attachments")
+def admin_list_attachments(
+    keyword: Optional[str] = Query(default=None),
+    source: Optional[str] = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=20),
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    # 仅查询元数据列，避免拉取 LargeBinary 文件体导致卡顿
+    rows = (
+        db.query(
+            UploadedFile.id,
+            UploadedFile.filename,
+            UploadedFile.content_type,
+            UploadedFile.size,
+            UploadedFile.created_at,
+        )
+        .order_by(UploadedFile.created_at.desc(), UploadedFile.id.desc())
+        .all()
+    )
+    orders = db.query(Order).all()
+    orders_by_id = {o.id: o for o in orders}
+    users_by_id = {u.id: u for u in db.query(User).all()}
+    tickets = db.query(AfterSalesTicket).all()
+
+    ref_map: Dict[str, dict] = {}
+    for o in orders:
+        p = (o.attachment_path or "").strip()
+        if p:
+            u = users_by_id.get(o.created_by_id)
+            ref_map[p] = {
+                "source_type": "订单附件",
+                "ticket_no": "",
+                "submitter_username": u.username if u else f"#{o.created_by_id}",
+                "submitter_display_name": (u.display_name or u.username) if u else "",
+                "order": o,
+            }
+    for t in tickets:
+        raw = t.attachment_paths or ""
+        if not raw.startswith("["):
+            continue
+        try:
+            paths = json.loads(raw)
+        except Exception:
+            continue
+        if not isinstance(paths, list):
+            continue
+        u = users_by_id.get(t.created_by_id)
+        ord_obj = orders_by_id.get(t.order_id)
+        for p in paths:
+            if p and p not in ref_map:
+                ref_map[p] = {
+                    "source_type": "售后凭证",
+                    "ticket_no": t.ticket_no,
+                    "submitter_username": u.username if u else f"#{t.created_by_id}",
+                    "submitter_display_name": (u.display_name or u.username) if u else "",
+                    "order": ord_obj,
+                }
+
+    items = []
+    for r in rows:
+        url = f"/uploads/{r.filename}"
+        ref = ref_map.get(url)
+        ord_obj = ref["order"] if ref else None
+        order_name = f"{ord_obj.first_name} {ord_obj.last_name}".strip() if ord_obj else ""
+        order_route = f"{ord_obj.departure_location or '-'} → {ord_obj.arrival_location or '-'}" if ord_obj else ""
+        item = {
+            "id": r.id,
+            "filename": r.filename,
+            "url": url,
+            "content_type": r.content_type or "application/octet-stream",
+            "size": int(r.size or 0),
+            "created_at": r.created_at.isoformat() if r.created_at else "",
+            "source_type": ref["source_type"] if ref else "未关联",
+            "ticket_no": ref["ticket_no"] if ref else "",
+            "submitter_username": ref["submitter_username"] if ref else "",
+            "submitter_display_name": ref["submitter_display_name"] if ref else "",
+            "order_id": ord_obj.id if ord_obj else None,
+            "order_no": ord_obj.order_no if ord_obj else "",
+            "order_name": order_name,
+            "order_category": ord_obj.category if ord_obj else "",
+            "order_airline": ord_obj.airline if ord_obj else "",
+            "order_route": order_route,
+            "order_departure_date": ord_obj.departure_date if ord_obj else "",
+            "order_ffn": (ord_obj.frequent_flyer_no or "") if ord_obj else "",
+            "order_status": ord_obj.status if ord_obj else "",
+        }
+        items.append(item)
+
+    if source and source.strip():
+        s = source.strip()
+        items = [i for i in items if i["source_type"] == s]
+    if keyword and keyword.strip():
+        kw = keyword.strip().lower()
+        items = [
+            i for i in items
+            if kw in i["filename"].lower()
+            or kw in i["order_no"].lower()
+            or kw in i["order_name"].lower()
+            or kw in i["ticket_no"].lower()
+            or kw in i["submitter_username"].lower()
+            or kw in i["submitter_display_name"].lower()
+            or kw in i["order_ffn"].lower()
+        ]
+
+    total_size_bytes = sum(i["size"] for i in items)
+    pg = paginate_list(items, page, page_size)
+    pg["total_size_bytes"] = total_size_bytes
+    return pg
+
+
+@app.delete("/api/admin/attachments/{file_id}")
+def admin_delete_attachment(
+    file_id: int,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    res = _delete_attachments_by_ids([file_id], db)
+    if res["deleted_count"] == 0:
+        raise HTTPException(status_code=404, detail="附件不存在")
+    log_audit(
+        db,
+        admin,
+        "删除附件",
+        f"删除附件 {', '.join(res['filenames'])}（释放 {res['freed_bytes']} 字节）",
+        request=request,
+    )
+    return {"message": "附件已删除", **res}
+
+
+@app.post("/api/admin/attachments/batch-delete")
+def admin_batch_delete_attachments(
+    req: AdminBatchDeleteAttachmentsReq,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    if not req.ids:
+        raise HTTPException(status_code=400, detail="请先选择要删除的附件")
+    res = _delete_attachments_by_ids(req.ids, db)
+    if res["deleted_count"] == 0:
+        raise HTTPException(status_code=404, detail="未找到可删除的附件")
+    log_audit(
+        db,
+        admin,
+        "批量删除附件",
+        f"批量删除 {res['deleted_count']} 个附件（释放 {res['freed_bytes']} 字节）",
+        request=request,
+    )
+    return {"message": f"已删除 {res['deleted_count']} 个附件", **res}
 
 
 # ==================== 前端兜底路由（必须放在最后） ====================
