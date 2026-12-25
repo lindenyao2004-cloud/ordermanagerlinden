@@ -155,6 +155,8 @@ class User(Base):
     contact_person = Column(String(100), default="")
     tier_level = Column(String(50), default="标准会员")
     balance = Column(Float, default=0.0)
+    custom_sapphire_price = Column(Float, nullable=True)
+    custom_emerald_price = Column(Float, nullable=True)
     is_active = Column(Boolean, default=True)
     extra_data = Column(Text, default="{}")
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -181,8 +183,9 @@ class Order(Base):
     arrival_location = Column(String(100), default="")
     airline = Column(String(100), default="")
     frequent_flyer_no = Column(String(100), default="")
+    price = Column(Float, default=0.0)
     attachment_path = Column(String(256), default="")
-    status = Column(String(64), nullable=False, default="待完善信息")
+    status = Column(String(64), nullable=False, default="待发卡，请联系对接人")
     extra_data = Column(Text, default="{}")
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -276,14 +279,20 @@ def ensure_schema_migrations():
     table_names = set(inspector.get_table_names())
     if "users" in table_names:
         user_cols = {col["name"] for col in inspector.get_columns("users")}
-        if "contact_person" not in user_cols:
-            with engine.begin() as conn:
+        with engine.begin() as conn:
+            if "contact_person" not in user_cols:
                 conn.execute(text("ALTER TABLE users ADD COLUMN contact_person VARCHAR(100) DEFAULT ''"))
+            if "custom_sapphire_price" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN custom_sapphire_price FLOAT"))
+            if "custom_emerald_price" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN custom_emerald_price FLOAT"))
     if "orders" in table_names:
         order_cols = {col["name"] for col in inspector.get_columns("orders")}
-        if "frequent_flyer_no" not in order_cols:
-            with engine.begin() as conn:
+        with engine.begin() as conn:
+            if "frequent_flyer_no" not in order_cols:
                 conn.execute(text("ALTER TABLE orders ADD COLUMN frequent_flyer_no VARCHAR(100) DEFAULT ''"))
+            if "price" not in order_cols:
+                conn.execute(text("ALTER TABLE orders ADD COLUMN price FLOAT DEFAULT 0"))
 
 
 ensure_schema_migrations()
@@ -295,6 +304,10 @@ def init_seed_data():
     try:
         if not db.query(SystemConfig).filter_by(key="max_incomplete_orders").first():
             db.add(SystemConfig(key="max_incomplete_orders", value="3", description="单个客户最多允许处于【待完善信息】状态的订单数量"))
+        if not db.query(SystemConfig).filter_by(key="price_sapphire").first():
+            db.add(SystemConfig(key="price_sapphire", value="0", description="蓝宝石 (Sapphire) 默认价格"))
+        if not db.query(SystemConfig).filter_by(key="price_emerald").first():
+            db.add(SystemConfig(key="price_emerald", value="0", description="绿宝石 (Emerald) 默认价格"))
         env_admin_user = os.environ.get("ADMIN_USERNAME", "").strip()
         env_admin_pwd = os.environ.get("ADMIN_PASSWORD", "")
         if env_admin_user and env_admin_pwd and not db.query(User).filter_by(username=env_admin_user).first():
@@ -387,6 +400,56 @@ def get_max_incomplete(db: Session) -> int:
     return int(cfg.value) if cfg and cfg.value.isdigit() else 3
 
 
+def get_float_config(db: Session, key: str, default: float = 0.0) -> float:
+    cfg = db.query(SystemConfig).filter_by(key=key).first()
+    if not cfg:
+        return default
+    try:
+        return max(0.0, round(float(cfg.value), 2))
+    except (TypeError, ValueError):
+        return default
+
+
+def set_system_config(db: Session, key: str, value: str, description: str = ""):
+    cfg = db.query(SystemConfig).filter_by(key=key).first()
+    if cfg:
+        cfg.value = str(value)
+    else:
+        db.add(SystemConfig(key=key, value=str(value), description=description))
+
+
+def get_effective_prices(account: Optional[User], db: Session) -> Dict[str, float]:
+    default_sap = get_float_config(db, "price_sapphire", 0.0)
+    default_eme = get_float_config(db, "price_emerald", 0.0)
+    sap = account.custom_sapphire_price if (account and account.custom_sapphire_price is not None) else default_sap
+    eme = account.custom_emerald_price if (account and account.custom_emerald_price is not None) else default_eme
+    return {
+        "蓝宝石": round(max(0.0, float(sap or 0.0)), 2),
+        "绿宝石": round(max(0.0, float(eme or 0.0)), 2),
+    }
+
+
+def compute_auto_flight_status(o: Order) -> Optional[str]:
+    required = [
+        o.first_name,
+        o.last_name,
+        o.category,
+        o.departure_date,
+        o.departure_location,
+        o.arrival_location,
+        o.airline,
+        o.frequent_flyer_no,
+    ]
+    if not all((v or "").strip() for v in required):
+        return None
+    try:
+        dep_date = datetime.strptime(o.departure_date.strip(), "%Y-%m-%d").date()
+    except Exception:
+        return None
+    today_cn = (datetime.utcnow() + timedelta(hours=8)).date()
+    return "已出行" if dep_date < today_cn else "等待出行"
+
+
 def save_upload_file(upload: UploadFile, db: Session) -> str:
     ext = os.path.splitext(upload.filename or "")[1].lower()
     filename = f"{uuid.uuid4().hex}{ext}"
@@ -458,6 +521,7 @@ class OrderUpdateReq(BaseModel):
     arrival_location: Optional[str] = None
     airline: Optional[str] = None
     frequent_flyer_no: Optional[str] = None
+    price: Optional[float] = None
     status: Optional[str] = None
     extra_data: Optional[Dict[str, Any]] = None
 
@@ -476,7 +540,9 @@ class AnnouncementCreateReq(BaseModel):
 
 
 class ConfigUpdateReq(BaseModel):
-    max_incomplete_orders: int = Field(..., ge=1, le=100)
+    max_incomplete_orders: Optional[int] = Field(default=None, ge=1, le=100)
+    price_sapphire: Optional[float] = Field(default=None, ge=0)
+    price_emerald: Optional[float] = Field(default=None, ge=0)
 
 
 class AdminCustomerCreateReq(BaseModel):
@@ -486,6 +552,8 @@ class AdminCustomerCreateReq(BaseModel):
     contact_person: str = ""
     tier_level: str = "标准会员"
     balance: float = 0.0
+    custom_sapphire_price: Optional[float] = None
+    custom_emerald_price: Optional[float] = None
     is_active: bool = True
     extra_data: Optional[Dict[str, Any]] = None
 
@@ -495,9 +563,16 @@ class AdminCustomerUpdateReq(BaseModel):
     contact_person: Optional[str] = None
     tier_level: Optional[str] = None
     balance: Optional[float] = None
+    custom_sapphire_price: Optional[float] = None
+    custom_emerald_price: Optional[float] = None
     is_active: Optional[bool] = None
     new_password: Optional[str] = None
     extra_data: Optional[Dict[str, Any]] = None
+
+
+class AdminBalanceAdjustReq(BaseModel):
+    amount: float
+    reason: str = ""
 
 
 # ==================== 路由：首页与元数据 ====================
@@ -514,6 +589,8 @@ def get_meta(db: Session = Depends(get_db)):
         "airlines": ONEWORLD_AIRLINES,
         "order_statuses": ORDER_STATUSES,
         "max_incomplete_orders": get_max_incomplete(db),
+        "price_sapphire": get_float_config(db, "price_sapphire", 0.0),
+        "price_emerald": get_float_config(db, "price_emerald", 0.0),
     }
 
 
@@ -548,7 +625,8 @@ def login(req: LoginReq, db: Session = Depends(get_db)):
             "contact_person": (account.contact_person if account else user.contact_person) or "",
             "account_id": get_account_id(user),
             "tier_level": account.tier_level if account else user.tier_level,
-            "balance": account.balance if account else user.balance,
+            "balance": round((account.balance if account else user.balance) or 0.0, 2),
+            "prices": get_effective_prices(account or user, db),
         },
     }
 
@@ -569,7 +647,8 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
         "contact_person": (account.contact_person if account else user.contact_person) or "",
         "account_id": get_account_id(user),
         "tier_level": account.tier_level if account else user.tier_level,
-        "balance": account.balance if account else user.balance,
+        "balance": round((account.balance if account else user.balance) or 0.0, 2),
+        "prices": get_effective_prices(account or user, db),
     }
 
 
@@ -688,7 +767,8 @@ def customer_dashboard(user: User = Depends(get_current_user), db: Session = Dep
         "max_incomplete_orders": get_max_incomplete(db),
         "tier_level": account.tier_level if account else "标准会员",
         "contact_person": (account.contact_person if account else "") or "",
-        "balance": round(account.balance if account else 0.0, 2),
+        "balance": round((account.balance if account else 0.0) or 0.0, 2),
+        "prices": get_effective_prices(account or user, db),
         "upcoming_flights": upcoming_flights,
         "pending_items": pending_items,
         "recent_tickets": [
@@ -746,6 +826,7 @@ def serialize_order(o: Order):
         "arrival_location": o.arrival_location,
         "airline": o.airline,
         "frequent_flyer_no": o.frequent_flyer_no or "",
+        "price": round(o.price or 0.0, 2),
         "attachment_path": o.attachment_path,
         "status": o.status,
         "extra_data": from_json(o.extra_data),
@@ -808,22 +889,23 @@ def create_order(
     db: Session = Depends(get_db),
 ):
     acc_id = get_account_id(user)
-    is_complete = all([departure_date.strip(), departure_location.strip(), arrival_location.strip(), airline.strip()])
+    account = db.query(User).filter_by(id=acc_id).first()
+    cat = category.strip()
+    order_price = 0.0
+
     if save_as_draft:
         status = "填写中"
-    elif is_complete:
-        status = "等待出行"
     else:
-        status = "待完善信息"
-
-    if status == "待完善信息":
-        max_n = get_max_incomplete(db)
-        current_incomplete = db.query(func.count(Order.id)).filter(Order.account_id == acc_id, Order.status == "待完善信息").scalar() or 0
-        if current_incomplete >= max_n:
-            raise HTTPException(
-                status_code=400,
-                detail=f"待完善信息的订单已达上限（当前 {current_incomplete}/{max_n}），请先补全现有订单后再提交新订单。",
-            )
+        status = "待发卡，请联系对接人"
+        prices = get_effective_prices(account, db)
+        order_price = round(float(prices.get(cat, 0.0)), 2)
+        if account and order_price > 0:
+            current_bal = round(account.balance or 0.0, 2)
+            if current_bal < order_price:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"账户余额不足（当前 ¥{current_bal:.2f}，本单需 ¥{order_price:.2f}），请联系对接人充值后再提交。",
+                )
 
     attach_path = save_upload_file(attachment, db) if attachment and attachment.filename else ""
     order_no = f"OW{datetime.utcnow().strftime('%Y%m%d%H%M%S')}{secrets.randbelow(900)+100}"
@@ -833,18 +915,36 @@ def create_order(
         created_by_id=user.id,
         first_name=first_name.strip(),
         last_name=last_name.strip(),
-        category=category.strip(),
+        category=cat,
         departure_date=departure_date.strip(),
         departure_location=departure_location.strip(),
         arrival_location=arrival_location.strip(),
         airline=airline.strip(),
+        price=order_price,
         attachment_path=attach_path,
         status=status,
     )
     db.add(order)
+
+    if not save_as_draft and account and order_price > 0:
+        account.balance = round((account.balance or 0.0) - order_price, 2)
+        db.add(
+            BalanceLog(
+                account_id=account.id,
+                change_amount=-order_price,
+                balance_after=account.balance,
+                reason=f"提交订单 {order_no} ({cat}) 扣款",
+            )
+        )
+
     db.commit()
     db.refresh(order)
-    log_audit(db, user, "新建订单", f"创建订单 {order.order_no} ({order.first_name} {order.last_name}, {order.category}, 状态: {order.status})")
+    log_audit(
+        db,
+        user,
+        "新建订单",
+        f"创建订单 {order.order_no} ({order.first_name} {order.last_name}, {order.category}, 费用: ¥{order.price:.2f}, 状态: {order.status})",
+    )
     return serialize_order(order)
 
 
@@ -857,6 +957,7 @@ def update_order(order_id: int, req: OrderUpdateReq, user: User = Depends(get_cu
         record_security_alert(db, user, f"PUT /api/orders/{order_id}", f"用户 [{user.username}] 越权尝试修改订单 #{order_id}")
         raise HTTPException(status_code=403, detail="无权修改该订单，此行为已被记录并上报管理员")
 
+    old_status = o.status
     for field in ["first_name", "last_name", "category", "departure_date", "departure_location", "arrival_location", "airline"]:
         val = getattr(req, field)
         if val is not None:
@@ -867,16 +968,23 @@ def update_order(order_id: int, req: OrderUpdateReq, user: User = Depends(get_cu
             raise HTTPException(status_code=403, detail="常旅客卡号仅支持由管理员修改")
         o.frequent_flyer_no = req.frequent_flyer_no.strip()
 
+    if req.price is not None:
+        if user.role != "admin":
+            raise HTTPException(status_code=403, detail="订单价格仅支持由管理员修改")
+        o.price = round(max(0.0, float(req.price)), 2)
+
     if req.extra_data is not None:
         merged = from_json(o.extra_data)
         merged.update(req.extra_data)
         o.extra_data = to_json(merged)
 
-    if req.status is not None and user.role == "admin":
+    manual_status_changed = req.status is not None and user.role == "admin" and req.status != old_status
+    if manual_status_changed:
         o.status = req.status
-    elif user.role != "admin" and o.status in ("填写中", "待完善信息"):
-        if all([o.departure_date, o.departure_location, o.arrival_location, o.airline]):
-            o.status = "等待出行"
+    elif o.status not in ("售后中", "售后完成"):
+        auto_status = compute_auto_flight_status(o)
+        if auto_status:
+            o.status = auto_status
 
     db.commit()
     db.refresh(o)
@@ -1001,7 +1109,10 @@ def admin_list_customers(admin: User = Depends(require_admin), db: Session = Dep
             "display_name": c.display_name,
             "contact_person": c.contact_person or "",
             "tier_level": c.tier_level,
-            "balance": round(c.balance, 2),
+            "balance": round(c.balance or 0.0, 2),
+            "custom_sapphire_price": round(c.custom_sapphire_price, 2) if c.custom_sapphire_price is not None else None,
+            "custom_emerald_price": round(c.custom_emerald_price, 2) if c.custom_emerald_price is not None else None,
+            "effective_prices": get_effective_prices(c, db),
             "is_active": c.is_active,
             "extra_data": from_json(c.extra_data),
         }
@@ -1023,7 +1134,9 @@ def admin_create_customer(req: AdminCustomerCreateReq, admin: User = Depends(req
         display_name=req.display_name.strip() or uname,
         contact_person=req.contact_person.strip(),
         tier_level=req.tier_level.strip() or "标准会员",
-        balance=req.balance,
+        balance=round(req.balance or 0.0, 2),
+        custom_sapphire_price=round(max(0.0, req.custom_sapphire_price), 2) if req.custom_sapphire_price is not None else None,
+        custom_emerald_price=round(max(0.0, req.custom_emerald_price), 2) if req.custom_emerald_price is not None else None,
         is_active=req.is_active,
         extra_data=to_json(req.extra_data),
     )
@@ -1045,7 +1158,22 @@ def admin_update_customer(cid: int, req: AdminCustomerUpdateReq, admin: User = D
     if req.tier_level is not None:
         c.tier_level = req.tier_level.strip()
     if req.balance is not None:
-        c.balance = req.balance
+        old_bal = round(c.balance or 0.0, 2)
+        new_bal = round(req.balance, 2)
+        if new_bal != old_bal:
+            c.balance = new_bal
+            db.add(
+                BalanceLog(
+                    account_id=c.id,
+                    change_amount=round(new_bal - old_bal, 2),
+                    balance_after=new_bal,
+                    reason=f"管理员 [{admin.username}] 直接调整余额",
+                )
+            )
+    if "custom_sapphire_price" in req.model_fields_set:
+        c.custom_sapphire_price = round(max(0.0, req.custom_sapphire_price), 2) if req.custom_sapphire_price is not None else None
+    if "custom_emerald_price" in req.model_fields_set:
+        c.custom_emerald_price = round(max(0.0, req.custom_emerald_price), 2) if req.custom_emerald_price is not None else None
     if req.is_active is not None:
         c.is_active = req.is_active
     if req.new_password is not None and req.new_password.strip() != "":
@@ -1058,6 +1186,29 @@ def admin_update_customer(cid: int, req: AdminCustomerUpdateReq, admin: User = D
         c.extra_data = to_json(merged)
     db.commit()
     return {"message": "客户信息已更新"}
+
+
+@app.post("/api/admin/customers/{cid}/balance")
+def admin_adjust_balance(cid: int, req: AdminBalanceAdjustReq, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    c = db.query(User).filter_by(id=cid, role="customer").first()
+    if not c:
+        raise HTTPException(status_code=404, detail="客户不存在")
+    delta = round(float(req.amount), 2)
+    if delta == 0:
+        raise HTTPException(status_code=400, detail="调整金额不能为 0")
+    c.balance = round((c.balance or 0.0) + delta, 2)
+    reason = req.reason.strip() or (f"管理员 [{admin.username}] 充值" if delta > 0 else f"管理员 [{admin.username}] 扣款")
+    db.add(
+        BalanceLog(
+            account_id=c.id,
+            change_amount=delta,
+            balance_after=c.balance,
+            reason=reason,
+        )
+    )
+    db.commit()
+    log_audit(db, admin, "调整客户余额", f"客户 {c.username} 余额变动 {delta:+.2f}，变动后 ¥{c.balance:.2f}（{reason}）")
+    return {"message": "客户余额已调整", "balance": c.balance}
 
 
 @app.delete("/api/admin/customers/{cid}")
@@ -1143,13 +1294,19 @@ def admin_revoke_announcement(ann_id: int, admin: User = Depends(require_admin),
 
 @app.put("/api/admin/config")
 def admin_update_config(req: ConfigUpdateReq, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
-    cfg = db.query(SystemConfig).filter_by(key="max_incomplete_orders").first()
-    if cfg:
-        cfg.value = str(req.max_incomplete_orders)
-    else:
-        db.add(SystemConfig(key="max_incomplete_orders", value=str(req.max_incomplete_orders)))
+    if req.max_incomplete_orders is not None:
+        set_system_config(db, "max_incomplete_orders", str(req.max_incomplete_orders), "单个客户最多允许处于【待完善信息】状态的订单数量")
+    if req.price_sapphire is not None:
+        set_system_config(db, "price_sapphire", str(round(max(0.0, req.price_sapphire), 2)), "蓝宝石 (Sapphire) 默认价格")
+    if req.price_emerald is not None:
+        set_system_config(db, "price_emerald", str(round(max(0.0, req.price_emerald), 2)), "绿宝石 (Emerald) 默认价格")
     db.commit()
-    return {"message": "系统配置已更新", "max_incomplete_orders": req.max_incomplete_orders}
+    return {
+        "message": "系统配置已更新",
+        "max_incomplete_orders": get_max_incomplete(db),
+        "price_sapphire": get_float_config(db, "price_sapphire", 0.0),
+        "price_emerald": get_float_config(db, "price_emerald", 0.0),
+    }
 
 
 @app.get("/api/admin/alerts")
