@@ -6,13 +6,14 @@ import mimetypes
 import os
 import secrets
 import shutil
+import time
 import uuid
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 from urllib.parse import unquote
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import (
@@ -585,6 +586,49 @@ def save_upload_file(upload: UploadFile, db: Session) -> str:
 
 # ==================== FastAPI 实例与静态托管 ====================
 app = FastAPI(title="magicfly studio", version="1.0.0")
+
+# 全局请求冷却限流（防重复提交与高频恶意请求）
+_cooldown_store: Dict[str, float] = {}
+
+
+@app.middleware("http")
+async def request_cooldown_middleware(request: Request, call_next):
+    path = request.url.path or ""
+    method = (request.method or "GET").upper()
+    if not path.startswith("/api/") or method == "OPTIONS":
+        return await call_next(request)
+
+    xff = (request.headers.get("x-forwarded-for") or "").strip()
+    client_ip = xff.split(",")[0].strip() if xff else (request.headers.get("x-real-ip") or "").strip()
+    if not client_ip and request.client:
+        client_ip = request.client.host or "unknown"
+    auth = (request.headers.get("authorization") or "")[-16:]
+    client_key = f"{client_ip}:{auth}" if auth else client_ip
+
+    if path == "/api/auth/login" and method == "POST":
+        cooldown_sec = 2.0
+        bucket = f"{client_key}|{method}|{path}"
+    elif method in ("POST", "PUT", "DELETE", "PATCH"):
+        cooldown_sec = 1.5
+        bucket = f"{client_key}|{method}|{path}"
+    else:
+        cooldown_sec = 0.4
+        query = request.url.query or ""
+        bucket = f"{client_key}|{method}|{path}?{query}"
+
+    now = time.monotonic()
+    last_ts = _cooldown_store.get(bucket)
+    if last_ts is not None and (now - last_ts) < cooldown_sec:
+        return JSONResponse(status_code=429, content={"detail": "操作太快，请稍后再试"})
+
+    _cooldown_store[bucket] = now
+    if len(_cooldown_store) > 2000:
+        cutoff = now - 60.0
+        stale = [k for k, v in _cooldown_store.items() if v < cutoff]
+        for k in stale:
+            _cooldown_store.pop(k, None)
+
+    return await call_next(request)
 
 
 @app.get("/uploads/{filename}")

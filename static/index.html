@@ -2381,7 +2381,37 @@ createApp({
       if (status === '填写中' || status === '待完善信息') return 'badge badge-muted';
       return 'badge badge-accent';
     },
+    checkRequestCooldown(method, path, isUpload = false) {
+      if (!this._cooldownMap) this._cooldownMap = {};
+      const m = (method || 'GET').toUpperCase();
+      const basePath = String(path || '').split('?')[0];
+      let cooldownMs = 400;
+      let key = `${m}|${path}`;
+      if (basePath === '/api/auth/login' && m === 'POST') {
+        cooldownMs = 2000;
+        key = `${m}|${basePath}`;
+      } else if (isUpload) {
+        cooldownMs = 2000;
+        key = `UPLOAD|${basePath}`;
+      } else if (m === 'POST' || m === 'PUT' || m === 'DELETE' || m === 'PATCH') {
+        cooldownMs = 1500;
+        key = `${m}|${basePath}`;
+      }
+      const now = Date.now();
+      const last = this._cooldownMap[key] || 0;
+      if (now - last < cooldownMs) {
+        this.errorMsg = '操作太快，请稍后再试';
+        const err = new Error('操作太快，请稍后再试');
+        err.status = 429;
+        return err;
+      }
+      this._cooldownMap[key] = now;
+      return null;
+    },
     async api(path, options = {}) {
+      const method = (options.method || 'GET').toUpperCase();
+      const cdErr = this.checkRequestCooldown(method, path, false);
+      if (cdErr) throw cdErr;
       const headers = options.headers || {};
       if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
       const trackLoading = !options.silent;
@@ -2390,7 +2420,9 @@ createApp({
         const res = await fetch(path, { ...options, headers });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          const err = new Error(data.detail || '请求失败');
+          const msg = res.status === 429 ? (data.detail || '操作太快，请稍后再试') : (data.detail || '请求失败');
+          if (res.status === 429) this.errorMsg = msg;
+          const err = new Error(msg);
           err.status = res.status;
           throw err;
         }
@@ -2401,6 +2433,8 @@ createApp({
     },
     apiUpload(path, formData, label = '正在上传中...') {
       return new Promise((resolve, reject) => {
+        const cdErr = this.checkRequestCooldown('POST', path, true);
+        if (cdErr) { reject(cdErr); return; }
         const xhr = new XMLHttpRequest();
         xhr.open('POST', path, true);
         if (this.token) xhr.setRequestHeader('Authorization', `Bearer ${this.token}`);
