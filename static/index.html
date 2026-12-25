@@ -2,681 +2,1279 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="magicfly studio 订单与售后管理系统" />
+  <meta name="theme-color" content="#f6f7f5" />
   <title>magicfly studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              DEFAULT: '#0b4f6c',
+              hover: '#083b51',
+              soft: '#e8f1f5',
+              ink: '#09445e',
+            }
+          },
+          fontFamily: {
+            sans: ['Inter', '"Noto Sans SC"', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+          }
+        }
+      }
+    };
+  </script>
   <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <style>
+    :root {
+      --bg: #f6f7f5;
+      --surface: #ffffff;
+      --surface-muted: #f1f3f4;
+      --line: #e2e6ea;
+      --line-strong: #cdd4da;
+      --ink: #12191e;
+      --ink-secondary: #4d5a63;
+      --ink-muted: #76838c;
+      --accent: #0b4f6c;
+      --accent-hover: #083b51;
+      --accent-soft: #e8f1f5;
+      --success: #166534;
+      --success-bg: #ecfdf3;
+      --success-line: #b7ebd0;
+      --warn: #9a5b13;
+      --warn-bg: #fef6e6;
+      --warn-line: #f6dfa8;
+      --danger: #b42318;
+      --danger-bg: #fef3f2;
+      --danger-line: #f7c9c5;
+      --radius: 14px;
+    }
+
+    html, body {
+      background: var(--bg);
+      color: var(--ink);
+      font-family: 'Inter', 'Noto Sans SC', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    /* Surfaces */
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: 0 1px 2px rgba(18, 25, 30, 0.03);
+    }
+
+    .field {
+      width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: 10px;
+      padding: 0.625rem 0.875rem;
+      font-size: 1rem;
+      line-height: 1.4;
+      color: var(--ink);
+      transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+    }
+    @media (min-width: 768px) {
+      .field { font-size: 0.875rem; padding: 0.5625rem 0.75rem; }
+    }
+    .field:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(11, 79, 108, 0.12);
+    }
+    .field:disabled {
+      background: var(--surface-muted);
+      color: var(--ink-muted);
+      cursor: not-allowed;
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.45rem;
+      min-height: 44px;
+      padding: 0.55rem 1.05rem;
+      border-radius: 10px;
+      font-size: 0.875rem;
+      font-weight: 500;
+      letter-spacing: -0.005em;
+      transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease, transform 0.1s ease;
+      cursor: pointer;
+    }
+    @media (min-width: 768px) {
+      .btn { min-height: 38px; }
+    }
+    .btn:active:not(:disabled) { transform: scale(0.99); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+    .btn-dark { background: var(--ink); color: #fff; }
+    .btn-dark:hover:not(:disabled) { background: #26323a; }
+    .btn-soft { background: var(--surface-muted); color: var(--ink); border: 1px solid var(--line); }
+    .btn-soft:hover:not(:disabled) { background: #e6eaed; }
+    .btn-success { background: var(--success); color: #fff; }
+    .btn-success:hover:not(:disabled) { background: #12532b; }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .btn-danger:hover:not(:disabled) { background: #911c13; }
+    .btn-warn { background: #b46a16; color: #fff; }
+    .btn-warn:hover:not(:disabled) { background: #925510; }
+    .btn-sm { min-height: 34px; padding: 0.35rem 0.75rem; font-size: 0.78rem; border-radius: 8px; }
+
+    /* Navigation */
+    .nav-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 0.625rem;
+      text-align: left;
+      padding: 0.625rem 0.8rem;
+      border-radius: 10px;
+      font-size: 0.875rem;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+    .nav-item:hover { background: var(--surface-muted); color: var(--ink); }
+    .nav-item-active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+    .mobile-tab {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      padding: 0.45rem 0.25rem;
+      min-height: 54px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      transition: color 0.15s ease;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .mobile-tab-active { color: var(--accent); font-weight: 600; }
+
+    .bottom-bar {
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-top: 1px solid var(--line);
+    }
+
+    .top-bar {
+      padding-top: env(safe-area-inset-top, 0px);
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--line);
+    }
+
+    /* Status badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.18rem 0.55rem;
+      border-radius: 6px;
+      font-size: 0.75rem;
+      font-weight: 500;
+      line-height: 1.3;
+      white-space: nowrap;
+    }
+    .badge-accent { background: var(--accent-soft); color: var(--accent); }
+    .badge-success { background: var(--success-bg); color: var(--success); }
+    .badge-warn { background: var(--warn-bg); color: var(--warn); }
+    .badge-danger { background: var(--danger-bg); color: var(--danger); }
+    .badge-muted { background: var(--surface-muted); color: var(--ink-secondary); }
+
+    /* Table styling */
+    .data-table { width: 100%; font-size: 0.875rem; text-align: left; border-collapse: collapse; }
+    .data-table thead th {
+      padding: 0.75rem 0.9rem;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      background: #f9fafb;
+      border-bottom: 1px solid var(--line);
+      white-space: nowrap;
+    }
+    .data-table tbody td {
+      padding: 0.8rem 0.9rem;
+      border-bottom: 1px solid #eef1f3;
+      vertical-align: middle;
+    }
+    .data-table tbody tr:last-child td { border-bottom: none; }
+    .data-table tbody tr:hover { background: #fafbfc; }
+
+    /* Upload dropzone */
+    .dropzone {
+      border: 1.5px dashed #bfd0d8;
+      background: #f6fafb;
+      border-radius: 12px;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+    .dropzone:hover { border-color: var(--accent); background: var(--accent-soft); }
+
+    .safe-main-pb { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px)); }
+    @media (min-width: 768px) { .safe-main-pb { padding-bottom: 2.5rem; } }
+
+    [v-cloak] { display: none; }
+  </style>
 </head>
-<body class="bg-slate-50 text-slate-800">
-<div id="app" class="min-h-screen">
+<body>
+<div id="app" v-cloak class="min-h-screen">
   <!-- 登录页 -->
-  <div v-if="!user" class="flex min-h-screen items-center justify-center p-4">
-    <div class="w-full max-w-md rounded-2xl bg-white p-8 shadow-lg border border-slate-100">
-      <h1 class="text-2xl font-bold text-slate-900 text-center">magicfly studio</h1>
-      <p class="mt-2 text-center text-sm text-slate-500">订单与售后管理系统 · 根据账号角色自动进入客户版或管理版界面</p>
-      <form @submit.prevent="login" class="mt-6 space-y-4">
-        <div>
-          <label class="block text-sm font-medium text-slate-700 mb-1">账号</label>
-          <input v-model="loginForm.username" :disabled="loginLoading" required class="w-full rounded-lg border px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-50" placeholder="请输入账号" />
-        </div>
-        <div>
-          <label class="block text-sm font-medium text-slate-700 mb-1">密码</label>
-          <input v-model="loginForm.password" :disabled="loginLoading" type="password" required class="w-full rounded-lg border px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-50" placeholder="请输入密码" />
-        </div>
-        <div v-if="loginLoading" class="flex items-center justify-center gap-2 text-sm text-indigo-700 bg-indigo-50 border border-indigo-100 p-2 rounded-lg">
-          <svg class="w-4 h-4 animate-spin text-indigo-600 shrink-0" fill="none" viewBox="0 0 24 24">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+  <div v-if="!user" class="flex min-h-screen flex-col items-center justify-center px-4 py-10">
+    <div class="w-full max-w-sm">
+      <div class="mb-7 text-center">
+        <div class="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-brand text-white mb-4">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/>
           </svg>
-          <span>登录中，正在加载数据...</span>
         </div>
-        <div v-if="errorMsg" class="text-sm text-red-600 bg-red-50 p-2 rounded">{{ errorMsg }}</div>
-        <button :disabled="loginLoading" class="w-full rounded-lg bg-indigo-600 py-2.5 text-white font-medium hover:bg-indigo-700 disabled:opacity-60 transition">
-          {{ loginLoading ? '登录中...' : '登录' }}
-        </button>
-      </form>
+        <h1 class="text-2xl font-semibold tracking-tight text-[#12191e]">magicfly studio</h1>
+        <p class="mt-1.5 text-sm text-[#55626b]">订单与售后管理系统</p>
+      </div>
+      <div class="panel p-6 sm:p-7">
+        <form @submit.prevent="login" class="space-y-4">
+          <div>
+            <label for="login-username" class="block text-sm font-medium text-[#12191e] mb-1.5">账号</label>
+            <input id="login-username" v-model="loginForm.username" :disabled="loginLoading" required autocomplete="username" class="field" placeholder="请输入账号" />
+          </div>
+          <div>
+            <label for="login-password" class="block text-sm font-medium text-[#12191e] mb-1.5">密码</label>
+            <input id="login-password" v-model="loginForm.password" :disabled="loginLoading" type="password" required autocomplete="current-password" class="field" placeholder="请输入密码" />
+          </div>
+          <div v-if="loginLoading" class="flex items-center justify-center gap-2 text-sm text-brand bg-brand-soft border border-[#cde1ea] px-3 py-2.5 rounded-lg">
+            <svg class="w-4 h-4 animate-spin text-brand shrink-0" fill="none" viewBox="0 0 24 24">
+              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+            </svg>
+            <span>登录中，正在加载数据...</span>
+          </div>
+          <div v-if="errorMsg" class="text-sm text-[#b42318] bg-[#fef3f2] border border-[#f7c9c5] px-3 py-2.5 rounded-lg">{{ errorMsg }}</div>
+          <button :disabled="loginLoading" class="btn btn-primary w-full">
+            {{ loginLoading ? '登录中...' : '登录' }}
+          </button>
+        </form>
+      </div>
+      <p class="mt-5 text-center text-xs text-[#76838c]">根据账号角色自动进入客户版或管理版界面</p>
     </div>
   </div>
 
   <!-- 主应用 -->
-  <div v-else class="flex min-h-screen">
-    <aside class="w-60 bg-slate-900 text-slate-200 flex flex-col">
-      <div class="p-5 border-b border-slate-800">
-        <div class="font-bold text-white text-lg">magicfly studio</div>
-        <div class="text-xs text-slate-400 mt-1">{{ user.display_name }} ({{ user.role === 'admin' ? '管理员' : user.role === 'subaccount' ? '子账户' : '主客户' }})</div>
+  <div v-else class="flex min-h-screen flex-col md:flex-row">
+    <!-- 手机端顶部导航栏 -->
+    <header class="top-bar sticky top-0 z-30 flex items-center justify-between px-4 h-14 md:hidden">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <span class="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-white shrink-0">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/>
+          </svg>
+        </span>
+        <div class="min-w-0">
+          <div class="text-sm font-semibold tracking-tight text-[#12191e] leading-tight truncate">magicfly studio</div>
+          <div class="text-[11px] text-[#76838c] leading-tight truncate">{{ user.display_name }} · {{ user.role === 'admin' ? '管理员' : user.role === 'subaccount' ? '子账户' : '主客户' }}</div>
+        </div>
       </div>
-      <nav class="flex-1 p-3 space-y-1 text-sm">
+      <button @click="logout" class="btn btn-soft btn-sm shrink-0">退出</button>
+    </header>
+
+    <!-- 桌面端左侧栏 -->
+    <aside class="hidden md:flex md:w-60 md:shrink-0 md:flex-col md:sticky md:top-0 md:h-screen bg-white border-r border-[#e2e6ea]">
+      <div class="p-5 border-b border-[#eef1f3]">
+        <div class="flex items-center gap-2.5">
+          <span class="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-white shrink-0">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/>
+            </svg>
+          </span>
+          <div class="font-semibold tracking-tight text-[#12191e] text-base">magicfly studio</div>
+        </div>
+        <div class="mt-3 flex items-center justify-between text-xs text-[#55626b]">
+          <span class="truncate font-medium">{{ user.display_name }}</span>
+          <span class="badge badge-muted ml-2 shrink-0">{{ user.role === 'admin' ? '管理员' : user.role === 'subaccount' ? '子账户' : '主客户' }}</span>
+        </div>
+      </div>
+      <nav class="flex-1 p-3 space-y-1">
         <template v-if="user.role !== 'admin'">
-          <button @click="tab='dashboard'" :class="navCls('dashboard')">网站主页</button>
-          <button @click="tab='orders'" :class="navCls('orders')">订单管理</button>
-          <button @click="tab='aftersales'" :class="navCls('aftersales')">售后申请</button>
-          <button @click="tab='account'" :class="navCls('account')">账户与子账户</button>
+          <button @click="tab='dashboard'" :class="navCls('dashboard')">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1v-9.5z"/></svg>
+            网站主页
+          </button>
+          <button @click="tab='orders'" :class="navCls('orders')">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+            订单管理
+          </button>
+          <button @click="tab='aftersales'" :class="navCls('aftersales')">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M18.364 5.636l-3.536 3.536m0 5.656l3.536 3.536M9.172 9.172L5.636 5.636m3.536 9.192l-3.536 3.536M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            售后申请
+          </button>
+          <button @click="tab='account'" :class="navCls('account')">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
+            账户与子账户
+          </button>
         </template>
         <template v-else>
-          <button @click="tab='admin_orders'" :class="navCls('admin_orders')">全量订单管理</button>
-          <button @click="tab='admin_aftersales'" :class="navCls('admin_aftersales')">售后审核与退款</button>
-          <button @click="tab='admin_customers'" :class="navCls('admin_customers')">客户与系统设置</button>
-          <button @click="tab='admin_announcements'" :class="navCls('admin_announcements')">公告管理</button>
-          <button @click="tab='admin_alerts'" :class="navCls('admin_alerts')">安全告警中心</button>
+          <button @click="tab='admin_orders'" :class="navCls('admin_orders')">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+            全量订单管理
+          </button>
+          <button @click="tab='admin_aftersales'" :class="navCls('admin_aftersales')">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            售后审核与退款
+          </button>
+          <button @click="tab='admin_customers'" :class="navCls('admin_customers')">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+            客户与系统设置
+          </button>
+          <button @click="tab='admin_announcements'" :class="navCls('admin_announcements')">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z"/></svg>
+            公告管理
+          </button>
+          <button @click="tab='admin_alerts'" :class="navCls('admin_alerts')">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
+            安全告警中心
+          </button>
         </template>
       </nav>
-      <div class="p-4 border-t border-slate-800">
-        <button @click="logout" class="w-full rounded bg-slate-800 hover:bg-slate-700 py-2 text-sm">退出登录</button>
+      <div class="p-3 border-t border-[#eef1f3]">
+        <button @click="logout" class="btn btn-soft w-full">退出登录</button>
       </div>
     </aside>
 
-    <main class="flex-1 p-6 overflow-y-auto">
-      <div v-if="uploadState.active" class="mb-4 rounded-xl bg-indigo-50 border border-indigo-200 px-4 py-3 text-indigo-800 text-sm space-y-2 shadow-sm">
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2 font-medium">
-            <svg class="w-4 h-4 animate-spin text-indigo-600 shrink-0" fill="none" viewBox="0 0 24 24">
-              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
-            </svg>
-            <span>{{ uploadState.label }}</span>
-          </div>
-          <span v-if="uploadState.hasProgress" class="font-mono text-xs font-semibold text-indigo-700">{{ uploadState.progress }}%</span>
-        </div>
-        <div class="w-full h-2 rounded-full bg-indigo-100 overflow-hidden">
-          <div class="h-full bg-indigo-600 rounded-full transition-all duration-150" :style="{ width: uploadState.hasProgress ? `${uploadState.progress}%` : '65%' }"></div>
-        </div>
-      </div>
-      <div v-if="notice" class="mb-4 rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-2 text-emerald-700 text-sm flex justify-between">
-        <span>{{ notice }}</span><button @click="notice=''">×</button>
-      </div>
-      <div v-if="errorMsg" class="mb-4 rounded-lg bg-red-50 border border-red-200 px-4 py-2 text-red-700 text-sm flex justify-between">
-        <span>{{ errorMsg }}</span><button @click="errorMsg=''">×</button>
-      </div>
-
-      <!-- 客户：网站主页 -->
-      <section v-if="tab==='dashboard'" class="space-y-6">
-        <h2 class="text-xl font-bold">网站主页</h2>
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
-          <div class="bg-white p-5 rounded-xl shadow-sm border"><div class="text-sm text-slate-500">近一周订单量</div><div class="text-3xl font-bold mt-2">{{ dashboard.orders_7d }}</div></div>
-          <div class="bg-white p-5 rounded-xl shadow-sm border"><div class="text-sm text-slate-500">近一月订单量</div><div class="text-3xl font-bold mt-2">{{ dashboard.orders_30d }}</div></div>
-          <div class="bg-white p-5 rounded-xl shadow-sm border"><div class="text-sm text-slate-500">当前客户等级</div><div class="text-2xl font-bold mt-2 text-indigo-600">{{ dashboard.tier_level }}</div></div>
-          <div class="bg-white p-5 rounded-xl shadow-sm border"><div class="text-sm text-slate-500">当前储蓄金额</div><div class="text-3xl font-bold mt-2 text-emerald-600">¥{{ dashboard.balance }}</div></div>
-        </div>
-
-        <!-- 等待飞行 / 即将飞行的订单 -->
-        <div class="bg-white p-5 rounded-xl shadow-sm border">
-          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <div class="flex items-center gap-2">
-              <h3 class="font-semibold">等待飞行 / 即将飞行的订单</h3>
-              <span class="px-2 py-0.5 rounded-full text-xs bg-indigo-50 text-indigo-700 font-medium">共 {{ (dashboard.upcoming_flights || []).length }} 单</span>
+    <!-- 主内容区 -->
+    <main class="flex-1 min-w-0 px-4 py-5 md:px-8 md:py-7 safe-main-pb">
+      <div class="mx-auto max-w-6xl space-y-5">
+        <!-- 全局上传 / 保存进度条 -->
+        <div v-if="uploadState.active" class="panel border-[#c5dbe5] bg-[#f4f9fb] px-4 py-3 text-brand text-sm space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 font-medium min-w-0">
+              <svg class="w-4 h-4 animate-spin text-brand shrink-0" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+              </svg>
+              <span class="truncate">{{ uploadState.label }}</span>
             </div>
-            <span class="text-xs text-slate-400">仅展示未到飞行日期的订单，飞行完成后自动隐藏</span>
+            <span v-if="uploadState.hasProgress" class="tabular text-xs font-semibold shrink-0">{{ uploadState.progress }}%</span>
           </div>
-          <div v-if="!(dashboard.upcoming_flights && dashboard.upcoming_flights.length)" class="text-sm text-slate-400 py-2">
-            暂无等待飞行或即将飞行的订单
-          </div>
-          <div v-else class="overflow-x-auto">
-            <table class="w-full text-sm text-left">
-              <thead class="bg-slate-50 border-b text-slate-600">
-                <tr>
-                  <th class="p-2.5">飞行状态</th>
-                  <th class="p-2.5">起飞日期</th>
-                  <th class="p-2.5">订单号</th>
-                  <th class="p-2.5">乘客姓名</th>
-                  <th class="p-2.5">类别</th>
-                  <th class="p-2.5">航空公司</th>
-                  <th class="p-2.5">行程</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="f in dashboard.upcoming_flights" :key="f.id" class="border-b last:border-b-0 hover:bg-slate-50">
-                  <td class="p-2.5">
-                    <span class="px-2 py-0.5 rounded text-xs font-medium" :class="f.flight_stage === '即将飞行' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-700'">
-                      {{ f.flight_stage }}
-                    </span>
-                    <span class="text-xs text-slate-500 ml-1">
-                      {{ f.days_until_flight === 0 ? '今日起飞' : `${f.days_until_flight}天后` }}
-                    </span>
-                  </td>
-                  <td class="p-2.5 font-medium text-slate-800">{{ f.departure_date }}</td>
-                  <td class="p-2.5 font-mono text-xs">{{ f.order_no }}</td>
-                  <td class="p-2.5">{{ f.first_name }} {{ f.last_name }}</td>
-                  <td class="p-2.5">{{ f.category }}</td>
-                  <td class="p-2.5">{{ f.airline || '-' }}</td>
-                  <td class="p-2.5">{{ f.departure_location || '-' }} → {{ f.arrival_location || '-' }}</td>
-                </tr>
-              </tbody>
-            </table>
+          <div class="w-full h-1.5 rounded-full bg-[#dceaf0] overflow-hidden">
+            <div class="h-full bg-brand rounded-full transition-all duration-150" :style="{ width: uploadState.hasProgress ? `${uploadState.progress}%` : '65%' }"></div>
           </div>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div class="bg-white p-5 rounded-xl shadow-sm border">
-            <h3 class="font-semibold mb-3">待完成事项（待完善 {{ dashboard.incomplete_count }} / 上限 {{ dashboard.max_incomplete_orders }}）</h3>
-            <div v-if="!dashboard.pending_items.length" class="text-sm text-slate-400">暂无待完成事项</div>
-            <ul v-else class="space-y-2 text-sm">
-              <li v-for="(item, idx) in dashboard.pending_items" :key="idx" class="p-3 rounded-lg bg-amber-50 border border-amber-100">
-                <div class="font-medium text-amber-800">[{{ item.type }}] {{ item.ref_no }} - {{ item.title }}</div>
-                <div class="text-amber-700 text-xs mt-1">{{ item.desc }}</div>
-              </li>
-            </ul>
-          </div>
-          <div class="bg-white p-5 rounded-xl shadow-sm border">
-            <h3 class="font-semibold mb-3">近期售后进度</h3>
-            <div v-if="!dashboard.recent_tickets.length" class="text-sm text-slate-400">暂无售后记录</div>
-            <ul v-else class="space-y-2 text-sm">
-              <li v-for="t in dashboard.recent_tickets" :key="t.id" class="p-3 rounded-lg bg-slate-50 border flex justify-between items-center">
-                <div><div class="font-medium">{{ t.ticket_no }} (订单#{{ t.order_id }})</div><div class="text-xs text-slate-500">退款金额：¥{{ t.refund_amount }}</div></div>
-                <span class="px-2 py-1 rounded text-xs bg-indigo-100 text-indigo-700">{{ t.status }}</span>
-              </li>
-            </ul>
-          </div>
+        <div v-if="notice" class="rounded-xl bg-[#ecfdf3] border border-[#b7ebd0] px-4 py-3 text-[#166534] text-sm flex items-center justify-between gap-3">
+          <span class="font-medium">{{ notice }}</span>
+          <button @click="notice=''" class="text-[#166534]/70 hover:text-[#166534] text-lg leading-none px-1">×</button>
         </div>
-      </section>
+        <div v-if="errorMsg" class="rounded-xl bg-[#fef3f2] border border-[#f7c9c5] px-4 py-3 text-[#b42318] text-sm flex items-center justify-between gap-3">
+          <span>{{ errorMsg }}</span>
+          <button @click="errorMsg=''" class="text-[#b42318]/70 hover:text-[#b42318] text-lg leading-none px-1">×</button>
+        </div>
 
-      <!-- 客户：订单管理 -->
-      <section v-if="tab==='orders'" class="space-y-6">
-        <div class="flex justify-between items-center">
-          <h2 class="text-xl font-bold">订单管理</h2>
-          <button @click="showOrderForm = !showOrderForm" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-indigo-700">
-            {{ showOrderForm ? '收起表单' : '+ 新建订单' }}
-          </button>
-        </div>
-        <form v-if="showOrderForm" @submit.prevent="submitOrder(false)" class="bg-white p-5 rounded-xl shadow-sm border space-y-4">
-          <div class="text-sm text-slate-500">只需填写 First Name、Last Name 和类别即可快捷提交（进入「待完善信息」状态）。</div>
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <input v-model="orderForm.first_name" required placeholder="First Name *" class="border rounded-lg px-3 py-2 text-sm" />
-            <input v-model="orderForm.last_name" required placeholder="Last Name *" class="border rounded-lg px-3 py-2 text-sm" />
-            <select v-model="orderForm.category" required class="border rounded-lg px-3 py-2 text-sm">
-              <option value="蓝宝石">蓝宝石 (Sapphire)</option>
-              <option value="绿宝石">绿宝石 (Emerald)</option>
+        <!-- ==================== 客户：网站主页 ==================== -->
+        <section v-if="tab==='dashboard'" class="space-y-5">
+          <div class="flex items-end justify-between gap-3">
+            <div>
+              <h1 class="text-xl md:text-2xl font-semibold tracking-tight">网站主页</h1>
+              <p class="mt-0.5 text-sm text-[#55626b]">近期订单概览与即将起飞的行程</p>
+            </div>
+            <button @click="tab='orders'; showOrderForm=true" class="btn btn-primary btn-sm shrink-0">新建订单</button>
+          </div>
+
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
+            <div class="panel p-4 md:p-5">
+              <div class="text-xs text-[#76838c]">近一周订单量</div>
+              <div class="text-2xl md:text-3xl font-semibold tabular mt-1.5 tracking-tight">{{ dashboard.orders_7d }}</div>
+            </div>
+            <div class="panel p-4 md:p-5">
+              <div class="text-xs text-[#76838c]">近一月订单量</div>
+              <div class="text-2xl md:text-3xl font-semibold tabular mt-1.5 tracking-tight">{{ dashboard.orders_30d }}</div>
+            </div>
+            <div class="panel p-4 md:p-5">
+              <div class="text-xs text-[#76838c]">当前客户等级</div>
+              <div class="text-lg md:text-xl font-semibold mt-2 text-brand truncate">{{ dashboard.tier_level || '标准会员' }}</div>
+            </div>
+            <div class="panel p-4 md:p-5">
+              <div class="text-xs text-[#76838c]">当前储蓄金额</div>
+              <div class="text-2xl md:text-3xl font-semibold tabular mt-1.5 text-[#166534]">¥{{ dashboard.balance }}</div>
+            </div>
+          </div>
+
+          <!-- 等待飞行 / 即将飞行的订单 -->
+          <div class="panel overflow-hidden">
+            <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3.5 md:px-5 border-b border-[#eef1f3]">
+              <div class="flex items-center gap-2">
+                <h2 class="font-semibold text-[15px]">等待飞行 / 即将飞行的订单</h2>
+                <span class="badge badge-accent tabular">{{ (dashboard.upcoming_flights || []).length }}</span>
+              </div>
+              <span class="text-xs text-[#76838c]">飞行完成后自动隐藏</span>
+            </div>
+
+            <div v-if="!(dashboard.upcoming_flights && dashboard.upcoming_flights.length)" class="px-5 py-8 text-center text-sm text-[#76838c]">
+              暂无等待飞行或即将飞行的订单
+            </div>
+
+            <template v-else>
+              <!-- 手机端卡片列表 -->
+              <div class="md:hidden divide-y divide-[#eef1f3]">
+                <div v-for="f in dashboard.upcoming_flights" :key="`m-${f.id}`" class="p-4 space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                      <span class="badge" :class="f.flight_stage === '即将飞行' ? 'badge-warn' : 'badge-accent'">{{ f.flight_stage }}</span>
+                      <span class="text-xs text-[#55626b] tabular">{{ f.days_until_flight === 0 ? '今日起飞' : `${f.days_until_flight}天后` }}</span>
+                    </div>
+                    <span class="text-sm font-semibold tabular text-[#12191e]">{{ f.departure_date }}</span>
+                  </div>
+                  <div class="flex items-baseline justify-between gap-2">
+                    <span class="font-medium text-[#12191e]">{{ f.first_name }} {{ f.last_name }}</span>
+                    <span class="text-xs text-[#55626b]">{{ f.category }}</span>
+                  </div>
+                  <div class="text-sm text-[#4d5a63]">{{ f.departure_location || '-' }} → {{ f.arrival_location || '-' }}</div>
+                  <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#76838c]">
+                    <span>{{ f.airline || '未填航司' }}</span>
+                    <span class="tabular">单号 {{ f.order_no }}</span>
+                    <span v-if="f.frequent_flyer_no" class="tabular text-[#12191e]">卡号 {{ f.frequent_flyer_no }}</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 桌面端表格 -->
+              <div class="hidden md:block overflow-x-auto">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>飞行状态</th>
+                      <th>起飞日期</th>
+                      <th>订单号</th>
+                      <th>乘客姓名</th>
+                      <th>类别</th>
+                      <th>航空公司</th>
+                      <th>常旅客卡号</th>
+                      <th>行程</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="f in dashboard.upcoming_flights" :key="f.id">
+                      <td>
+                        <span class="badge" :class="f.flight_stage === '即将飞行' ? 'badge-warn' : 'badge-accent'">{{ f.flight_stage }}</span>
+                        <span class="text-xs text-[#76838c] ml-1.5 tabular">{{ f.days_until_flight === 0 ? '今日起飞' : `${f.days_until_flight}天后` }}</span>
+                      </td>
+                      <td class="font-medium tabular">{{ f.departure_date }}</td>
+                      <td class="font-mono text-xs tabular text-[#55626b]">{{ f.order_no }}</td>
+                      <td class="font-medium">{{ f.first_name }} {{ f.last_name }}</td>
+                      <td>{{ f.category }}</td>
+                      <td class="text-[#4d5a63]">{{ f.airline || '-' }}</td>
+                      <td class="font-mono text-xs tabular">{{ f.frequent_flyer_no || '-' }}</td>
+                      <td>{{ f.departure_location || '-' }} → {{ f.arrival_location || '-' }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </template>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="panel p-4 md:p-5">
+              <div class="flex items-center justify-between gap-2 mb-3">
+                <h2 class="font-semibold text-[15px]">待完成事项</h2>
+                <span class="text-xs text-[#76838c] tabular">待完善 {{ dashboard.incomplete_count }} / 上限 {{ dashboard.max_incomplete_orders }}</span>
+              </div>
+              <div v-if="!dashboard.pending_items.length" class="text-sm text-[#76838c] py-3">暂无待完成事项</div>
+              <ul v-else class="space-y-2.5 text-sm">
+                <li v-for="(item, idx) in dashboard.pending_items" :key="idx" class="p-3.5 rounded-xl bg-[#fef6e6] border border-[#f6dfa8]">
+                  <div class="font-medium text-[#7a470e]">{{ item.type }} · {{ item.title }}</div>
+                  <div class="text-xs text-[#9a5b13] mt-1 tabular">{{ item.ref_no }} — {{ item.desc }}</div>
+                </li>
+              </ul>
+            </div>
+
+            <div class="panel p-4 md:p-5">
+              <h2 class="font-semibold text-[15px] mb-3">近期售后进度</h2>
+              <div v-if="!dashboard.recent_tickets.length" class="text-sm text-[#76838c] py-3">暂无售后记录</div>
+              <ul v-else class="space-y-2.5 text-sm">
+                <li v-for="t in dashboard.recent_tickets" :key="t.id" class="p-3.5 rounded-xl bg-[#f9fafb] border border-[#eef1f3] flex justify-between items-center gap-3">
+                  <div class="min-w-0">
+                    <div class="font-medium tabular truncate">{{ t.ticket_no }} · 订单#{{ t.order_id }}</div>
+                    <div class="text-xs text-[#76838c] mt-0.5 tabular">退款金额：¥{{ t.refund_amount }}</div>
+                  </div>
+                  <span :class="statusCls(t.status)" class="shrink-0">{{ t.status }}</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== 客户：订单管理 ==================== -->
+        <section v-if="tab==='orders'" class="space-y-5">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <h1 class="text-xl md:text-2xl font-semibold tracking-tight">订单管理</h1>
+              <p class="mt-0.5 text-sm text-[#55626b]">提交、筛选并查看订单进度</p>
+            </div>
+            <button @click="showOrderForm = !showOrderForm" class="btn btn-primary shrink-0">
+              {{ showOrderForm ? '收起表单' : '新建订单' }}
+            </button>
+          </div>
+
+          <form v-if="showOrderForm" @submit.prevent="submitOrder(false)" class="panel p-4 md:p-6 space-y-4">
+            <p class="text-sm text-[#55626b]">只需填写 First Name、Last Name 和类别即可快捷提交（进入「待完善信息」状态）。</p>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+              <div>
+                <label class="block text-xs font-medium text-[#55626b] mb-1">First Name *</label>
+                <input v-model="orderForm.first_name" required placeholder="例如 SAN" class="field" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-[#55626b] mb-1">Last Name *</label>
+                <input v-model="orderForm.last_name" required placeholder="例如 ZHANG" class="field" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-[#55626b] mb-1">类别 *</label>
+                <select v-model="orderForm.category" required class="field">
+                  <option value="蓝宝石">蓝宝石 (Sapphire)</option>
+                  <option value="绿宝石">绿宝石 (Emerald)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-[#55626b] mb-1">起飞日期</label>
+                <input v-model="orderForm.departure_date" type="date" class="field" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-[#55626b] mb-1">起飞地点</label>
+                <input v-model="orderForm.departure_location" placeholder="如 PEK / SHA" class="field" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-[#55626b] mb-1">降落地点</label>
+                <input v-model="orderForm.arrival_location" placeholder="如 LHR / HKG" class="field" />
+              </div>
+              <div class="md:col-span-2">
+                <label class="block text-xs font-medium text-[#55626b] mb-1">航空公司（可选）</label>
+                <select v-model="orderForm.airline" class="field">
+                  <option value="">选择寰宇一家航空公司</option>
+                  <option v-for="a in meta.airlines" :key="a" :value="a">{{ a }}</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-[#55626b] mb-1">行程单/机票截图</label>
+                <div class="dropzone flex items-center gap-2 px-3 py-2 min-h-[44px]">
+                  <label class="inline-flex items-center gap-2 cursor-pointer min-w-0 flex-1">
+                    <span class="btn btn-primary btn-sm shrink-0" :class="orderCompressing ? 'opacity-60 pointer-events-none' : ''">
+                      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M12 4v12m0-12l-4 4m4-4l4 4"/></svg>
+                      {{ orderCompressing ? '压缩中...' : '上传行程单/机票截图' }}
+                    </span>
+                    <span class="truncate text-xs text-[#55626b]">
+                      <template v-if="orderCompressing">正在压缩...</template>
+                      <template v-else-if="orderForm.file">{{ orderForm.file.name }} <span v-if="orderFileMeta" class="text-[#166534]">({{ orderFileMeta }})</span></template>
+                      <template v-else>自动压缩图片</template>
+                    </span>
+                    <input ref="orderFileInput" type="file" @change="onOrderFileChange" accept="image/*" class="hidden" :disabled="orderCompressing" />
+                  </label>
+                  <button v-if="orderForm.file && !orderCompressing" type="button" @click="clearOrderFile" class="text-[#76838c] hover:text-[#b42318] text-lg leading-none px-1 shrink-0" title="移除文件">×</button>
+                </div>
+              </div>
+            </div>
+            <div class="flex flex-col sm:flex-row gap-2.5 pt-1">
+              <button type="submit" :disabled="orderCompressing || uploadState.active" class="btn btn-primary w-full sm:w-auto">
+                {{ uploadState.active ? `上传中 ${uploadState.hasProgress ? uploadState.progress + '%' : '...'}` : '提交订单' }}
+              </button>
+              <button type="button" :disabled="orderCompressing || uploadState.active" @click="submitOrder(true)" class="btn btn-soft w-full sm:w-auto">存为填写中草稿</button>
+            </div>
+          </form>
+
+          <!-- 筛选栏 -->
+          <div class="panel p-3.5 md:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            <input v-model="orderFilter.keyword" placeholder="搜索单号/姓名/卡号/地点" class="field" />
+            <select v-model="orderFilter.status" class="field">
+              <option value="">全部状态</option>
+              <option v-for="s in meta.order_statuses" :key="s" :value="s">{{ s }}</option>
             </select>
-            <input v-model="orderForm.departure_date" type="date" class="border rounded-lg px-3 py-2 text-sm" />
-            <input v-model="orderForm.departure_location" placeholder="起飞地点 (如 PEK/SHA)" class="border rounded-lg px-3 py-2 text-sm" />
-            <input v-model="orderForm.arrival_location" placeholder="降落地点 (如 LHR/HKG)" class="border rounded-lg px-3 py-2 text-sm" />
-            <select v-model="orderForm.airline" class="border rounded-lg px-3 py-2 text-sm md:col-span-2">
-              <option value="">选择寰宇一家航空公司（可选）</option>
+            <select v-model="orderFilter.airline" class="field">
+              <option value="">全部航司</option>
               <option v-for="a in meta.airlines" :key="a" :value="a">{{ a }}</option>
             </select>
-            <div class="flex items-center gap-2 border border-dashed border-indigo-200 bg-indigo-50/30 hover:bg-indigo-50/70 hover:border-indigo-400 rounded-xl px-3 py-2 transition">
-              <label class="inline-flex items-center gap-2 cursor-pointer min-w-0 flex-1">
-                <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium shadow-sm shrink-0 transition" :class="orderCompressing ? 'opacity-60 pointer-events-none' : ''">
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M12 4v12m0-12l-4 4m4-4l4 4"/></svg>
-                  {{ orderCompressing ? '压缩中...' : '上传行程单/机票截图' }}
-                </span>
-                <span class="truncate text-xs text-slate-500">
-                  <template v-if="orderCompressing">正在压缩图片，请稍候...</template>
-                  <template v-else-if="orderForm.file">{{ orderForm.file.name }} <span v-if="orderFileMeta" class="text-emerald-600">({{ orderFileMeta }})</span></template>
-                  <template v-else>支持 JPG/PNG 等图片，自动压缩</template>
-                </span>
-                <input ref="orderFileInput" type="file" @change="onOrderFileChange" accept="image/*" class="hidden" :disabled="orderCompressing" />
-              </label>
-              <button v-if="orderForm.file && !orderCompressing" type="button" @click="clearOrderFile" class="text-slate-400 hover:text-red-500 text-sm px-1 shrink-0" title="移除文件">×</button>
-            </div>
-          </div>
-          <div class="flex gap-2">
-            <button type="submit" :disabled="orderCompressing || uploadState.active" class="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm">
-              {{ uploadState.active ? `上传中 ${uploadState.hasProgress ? uploadState.progress + '%' : '...'}` : '提交订单' }}
-            </button>
-            <button type="button" :disabled="orderCompressing || uploadState.active" @click="submitOrder(true)" class="bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-slate-700 px-4 py-2 rounded-lg text-sm">存为填写中草稿</button>
-          </div>
-        </form>
-        <div class="bg-white p-4 rounded-xl shadow-sm border flex flex-wrap gap-3">
-          <input v-model="orderFilter.keyword" placeholder="搜索单号/姓名/卡号/地点" class="border rounded-lg px-3 py-1.5 text-sm" />
-          <select v-model="orderFilter.status" class="border rounded-lg px-3 py-1.5 text-sm">
-            <option value="">全部状态</option>
-            <option v-for="s in meta.order_statuses" :key="s" :value="s">{{ s }}</option>
-          </select>
-          <select v-model="orderFilter.airline" class="border rounded-lg px-3 py-1.5 text-sm">
-            <option value="">全部航司</option>
-            <option v-for="a in meta.airlines" :key="a" :value="a">{{ a }}</option>
-          </select>
-          <button @click="loadOrders" class="bg-slate-800 text-white px-4 py-1.5 rounded-lg text-sm">筛选</button>
-        </div>
-        <div class="bg-white rounded-xl shadow-sm border overflow-x-auto">
-          <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 border-b text-slate-600">
-              <tr><th class="p-3">订单号</th><th class="p-3">姓名</th><th class="p-3">类别</th><th class="p-3">航司</th><th class="p-3">常旅客卡号</th><th class="p-3">行程</th><th class="p-3">日期</th><th class="p-3">状态</th><th class="p-3">行程单/机票截图</th></tr>
-            </thead>
-            <tbody>
-              <tr v-for="o in orders" :key="o.id" class="border-b hover:bg-slate-50">
-                <td class="p-3 font-mono text-xs">{{ o.order_no }}</td>
-                <td class="p-3">{{ o.first_name }} {{ o.last_name }}</td>
-                <td class="p-3">{{ o.category }}</td>
-                <td class="p-3">{{ o.airline || '-' }}</td>
-                <td class="p-3 font-mono text-xs">{{ o.frequent_flyer_no || '-' }}</td>
-                <td class="p-3">{{ o.departure_location || '-' }} → {{ o.arrival_location || '-' }}</td>
-                <td class="p-3">{{ o.departure_date || '-' }}</td>
-                <td class="p-3"><span class="px-2 py-0.5 rounded text-xs" :class="o.status === '待发卡，请联系对接人' ? 'bg-amber-100 text-amber-800 font-medium' : 'bg-indigo-50 text-indigo-700'">{{ o.status }}</span></td>
-                <td class="p-3"><a v-if="o.attachment_path" :href="o.attachment_path" target="_blank" class="text-indigo-600 underline text-xs">查看</a><span v-else>-</span></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- 客户：售后申请 -->
-      <section v-if="tab==='aftersales'" class="space-y-6">
-        <h2 class="text-xl font-bold">售后申请与进度</h2>
-        <form @submit.prevent="submitAfterSales" class="bg-white p-5 rounded-xl shadow-sm border space-y-4 max-w-2xl">
-          <div>
-            <label class="block text-sm font-medium text-slate-700 mb-1">1. 选择订单</label>
-            <select v-model="asForm.order_id" required class="w-full border rounded-lg px-3 py-2 text-sm">
-              <option value="">请选择需要售后的订单</option>
-              <option v-for="o in allOrders" :key="o.id" :value="o.id">{{ o.order_no }} - {{ o.first_name }} {{ o.last_name }} ({{ o.status }})</option>
-            </select>
+            <button @click="loadOrders" class="btn btn-dark w-full">筛选</button>
           </div>
 
-          <div v-if="!selectedAfterSalesOrder" class="rounded-lg bg-slate-50 border border-dashed border-slate-300 p-4 text-sm text-slate-500">
-            请先选择一个订单，系统将自动展示该订单的详细信息，随后填写售后原因并上传凭证。
-          </div>
-
-          <template v-else>
-            <div class="rounded-xl bg-indigo-50/60 border border-indigo-100 p-4 space-y-2 text-sm">
-              <div class="font-semibold text-indigo-900 flex items-center justify-between">
-                <span>已选订单信息</span>
-                <span class="px-2 py-0.5 rounded bg-indigo-100 text-indigo-700 text-xs">{{ selectedAfterSalesOrder.status }}</span>
-              </div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-slate-700">
-                <div><span class="text-slate-500">订单号：</span><span class="font-mono text-xs">{{ selectedAfterSalesOrder.order_no }}</span></div>
-                <div><span class="text-slate-500">乘客姓名：</span>{{ selectedAfterSalesOrder.first_name }} {{ selectedAfterSalesOrder.last_name }}</div>
-                <div><span class="text-slate-500">订单类别：</span>{{ selectedAfterSalesOrder.category }}</div>
-                <div><span class="text-slate-500">起飞日期：</span>{{ selectedAfterSalesOrder.departure_date || '未填写' }}</div>
-                <div><span class="text-slate-500">航空公司：</span>{{ selectedAfterSalesOrder.airline || '未填写' }}</div>
-                <div><span class="text-slate-500">常旅客卡号：</span><span class="font-mono text-xs">{{ selectedAfterSalesOrder.frequent_flyer_no || '未填写' }}</span></div>
-                <div class="sm:col-span-2"><span class="text-slate-500">起降行程：</span>{{ selectedAfterSalesOrder.departure_location || '-' }} → {{ selectedAfterSalesOrder.arrival_location || '-' }}</div>
-                <div class="sm:col-span-2">
-                  <span class="text-slate-500">行程单/机票截图：</span>
-                  <a v-if="selectedAfterSalesOrder.attachment_path" :href="selectedAfterSalesOrder.attachment_path" target="_blank" class="text-indigo-600 underline text-xs">查看已上传截图</a>
-                  <span v-else class="text-slate-400">未上传</span>
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <label class="block text-sm font-medium text-slate-700 mb-1">2. 填写售后原因</label>
-              <textarea v-model="asForm.reason" required rows="3" class="w-full border rounded-lg px-3 py-2 text-sm" placeholder="请详细描述售后原因"></textarea>
-            </div>
-            <div>
-              <label class="block text-sm font-medium text-slate-700 mb-1">3. 上传售后凭证（图片/视频，可多选，自动压缩）</label>
-              <label class="flex flex-col items-center justify-center gap-2 border-2 border-dashed border-indigo-200 bg-indigo-50/30 hover:bg-indigo-50/70 hover:border-indigo-400 rounded-xl px-4 py-5 cursor-pointer transition" :class="asCompressing ? 'opacity-70 pointer-events-none' : ''">
-                <span class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium shadow-sm transition">
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M12 4v12m0-12l-4 4m4-4l4 4"/></svg>
-                  {{ asCompressing ? '正在压缩...' : '选择售后凭证文件' }}
-                </span>
-                <span class="text-xs text-slate-500">{{ asCompressing ? asCompressText : '支持图片或视频格式，上传前自动压缩' }}</span>
-                <input ref="asFileInput" type="file" multiple accept="image/*,video/*" @change="onAsFilesChange" class="hidden" :disabled="asCompressing" />
-              </label>
-              <div v-if="asForm.files.length" class="mt-2.5 space-y-1.5">
-                <div class="flex items-center justify-between text-xs text-slate-500">
-                  <span>已选择 {{ asForm.files.length }} 个文件</span>
-                  <button type="button" @click="clearAsFiles" class="text-red-500 hover:underline" :disabled="asCompressing">清空</button>
-                </div>
-                <div class="flex flex-wrap gap-2">
-                  <span v-for="(item, idx) in asForm.files" :key="`${item.name}-${idx}`" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-xs text-slate-700">
-                    <span class="max-w-[180px] truncate">{{ item.name }}</span>
-                    <span class="text-emerald-600 shrink-0">{{ item.sizeLabel }}</span>
-                    <button type="button" @click="removeAsFile(idx)" class="text-slate-400 hover:text-red-500 font-bold leading-none">×</button>
-                  </span>
-                </div>
-              </div>
-            </div>
-            <button :disabled="asCompressing || uploadState.active" class="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm transition">
-              {{ asCompressing ? '压缩中，请稍候...' : uploadState.active ? `上传中 ${uploadState.hasProgress ? uploadState.progress + '%' : '...'}` : '提交售后申请' }}
-            </button>
-          </template>
-        </form>
-        <div class="bg-white rounded-xl shadow-sm border overflow-x-auto">
-          <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 border-b"><tr><th class="p-3">售后单号</th><th class="p-3">关联订单ID</th><th class="p-3">原因</th><th class="p-3">状态</th><th class="p-3">退回储蓄</th><th class="p-3">管理员备注</th></tr></thead>
-            <tbody>
-              <tr v-for="t in tickets" :key="t.id" class="border-b">
-                <td class="p-3 font-mono text-xs">{{ t.ticket_no }}</td>
-                <td class="p-3">#{{ t.order_id }}</td>
-                <td class="p-3">{{ t.reason }}</td>
-                <td class="p-3">{{ t.status }}</td>
-                <td class="p-3 text-emerald-600 font-medium">¥{{ t.refund_amount }}</td>
-                <td class="p-3 text-slate-500">{{ t.admin_note || '-' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- 客户：账户与子账户 -->
-      <section v-if="tab==='account'" class="space-y-6">
-        <h2 class="text-xl font-bold">账户管理</h2>
-
-        <!-- 账户资料 -->
-        <div class="bg-white p-5 rounded-xl shadow-sm border space-y-4">
-          <div class="flex items-center justify-between">
-            <h3 class="font-semibold">账户资料</h3>
-            <span class="text-xs text-slate-400">客户名称与对接人仅支持由管理员设置</span>
-          </div>
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
-            <div>
-              <label class="block text-xs text-slate-500 mb-1">登录账号</label>
-              <input :value="user.username" disabled class="w-full bg-slate-50 border rounded-lg px-3 py-2 text-slate-500" />
-            </div>
-            <div>
-              <label class="block text-xs text-slate-500 mb-1">客户等级</label>
-              <input :value="user.tier_level" disabled class="w-full bg-slate-50 border rounded-lg px-3 py-2 text-slate-500" />
-            </div>
-            <div>
-              <label class="block text-xs text-slate-500 mb-1">当前储蓄金额</label>
-              <input :value="`¥${user.balance}`" disabled class="w-full bg-slate-50 border rounded-lg px-3 py-2 text-emerald-600 font-medium" />
-            </div>
-            <div>
-              <label class="block text-xs text-slate-500 mb-1">客户名称</label>
-              <input :value="user.display_name || '-'" disabled class="w-full bg-slate-50 border rounded-lg px-3 py-2 text-slate-500" />
-            </div>
-            <div>
-              <label class="block text-xs text-slate-500 mb-1">对接人</label>
-              <input :value="user.contact_person || '未设置'" disabled class="w-full bg-slate-50 border rounded-lg px-3 py-2 text-slate-500" />
-            </div>
-          </div>
-        </div>
-
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <form @submit.prevent="changePassword" class="bg-white p-5 rounded-xl shadow-sm border space-y-3">
-            <h3 class="font-semibold">修改当前账号密码</h3>
-            <input v-model="pwdForm.old_password" type="password" required placeholder="原密码" class="w-full border rounded-lg px-3 py-2 text-sm" />
-            <input v-model="pwdForm.new_password" type="password" required placeholder="新密码（至少4位）" class="w-full border rounded-lg px-3 py-2 text-sm" />
-            <button class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm">保存新密码</button>
-          </form>
-          <div v-if="user.role==='customer'" class="bg-white p-5 rounded-xl shadow-sm border space-y-3">
-            <h3 class="font-semibold">创建子账户</h3>
-            <form @submit.prevent="createSub" class="space-y-2">
-              <input v-model="subForm.username" required placeholder="子账户登录名" class="w-full border rounded-lg px-3 py-2 text-sm" />
-              <input v-model="subForm.display_name" placeholder="显示名称" class="w-full border rounded-lg px-3 py-2 text-sm" />
-              <input v-model="subForm.password" type="password" required placeholder="初始密码" class="w-full border rounded-lg px-3 py-2 text-sm" />
-              <button class="bg-slate-800 text-white px-4 py-2 rounded-lg text-sm">添加子账户</button>
-            </form>
-            <div class="pt-3 border-t space-y-1 text-sm">
-              <div v-for="s in subaccounts" :key="s.id" class="flex justify-between items-center py-1">
-                <span>{{ s.username }} ({{ s.display_name }})</span>
-                <span class="text-xs" :class="s.is_active ? 'text-emerald-600' : 'text-red-500'">{{ s.is_active ? '正常' : '停用' }}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="bg-white p-5 rounded-xl shadow-sm border">
-          <h3 class="font-semibold mb-3">账户与子账户操作日志</h3>
-          <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 border-b"><tr><th class="p-2">时间</th><th class="p-2">操作人</th><th class="p-2">动作</th><th class="p-2">详情</th></tr></thead>
-            <tbody>
-              <tr v-for="l in auditLogs" :key="l.id" class="border-b">
-                <td class="p-2 text-xs text-slate-500">{{ l.created_at.slice(0,19).replace('T',' ') }}</td>
-                <td class="p-2 font-medium">{{ l.operator_username }}</td>
-                <td class="p-2">{{ l.action }}</td>
-                <td class="p-2">{{ l.detail }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- 管理员：全量订单 -->
-      <section v-if="tab==='admin_orders'" class="space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h2 class="text-xl font-bold">全量订单管理</h2>
-          <span class="text-xs text-slate-400">共 {{ orders.length }} 条订单</span>
-        </div>
-        <div class="bg-white rounded-xl shadow-sm border overflow-x-auto">
-          <table class="w-full text-sm text-left whitespace-nowrap">
-            <thead class="bg-slate-50 border-b text-slate-600">
-              <tr>
-                <th class="p-3">订单号</th>
-                <th class="p-3">归属客户</th>
-                <th class="p-3">姓名</th>
-                <th class="p-3">类别</th>
-                <th class="p-3">航司</th>
-                <th class="p-3">行程</th>
-                <th class="p-3">起飞日期</th>
-                <th class="p-3">常旅客卡号</th>
-                <th class="p-3">附件</th>
-                <th class="p-3">当前状态</th>
-                <th class="p-3">修改状态</th>
-                <th class="p-3">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="o in orders" :key="o.id" class="border-b hover:bg-slate-50">
-                <td class="p-3 font-mono text-xs">{{ o.order_no }}</td>
-                <td class="p-3">#{{ o.account_id }}</td>
-                <td class="p-3">{{ o.first_name }} {{ o.last_name }}</td>
-                <td class="p-3">{{ o.category }}</td>
-                <td class="p-3">{{ o.airline || '-' }}</td>
-                <td class="p-3">{{ o.departure_location || '-' }} → {{ o.arrival_location || '-' }}</td>
-                <td class="p-3">{{ o.departure_date || '-' }}</td>
-                <td class="p-3">
-                  <div class="flex items-center gap-1.5">
-                    <input v-model="o._ffn" placeholder="输入常旅客卡号" class="border rounded px-2 py-1 text-xs font-mono w-32" />
-                    <button @click="adminSaveOrderFFN(o)" class="bg-indigo-600 hover:bg-indigo-700 text-white px-2 py-1 rounded text-xs shrink-0">保存</button>
+          <!-- 订单列表 -->
+          <div class="panel overflow-hidden">
+            <div v-if="!orders.length" class="px-5 py-10 text-center text-sm text-[#76838c]">暂无符合条件的订单</div>
+            <template v-else>
+              <!-- 手机端卡片 -->
+              <div class="md:hidden divide-y divide-[#eef1f3]">
+                <div v-for="o in orders" :key="`mo-${o.id}`" class="p-4 space-y-2.5">
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="font-semibold text-[#12191e]">{{ o.first_name }} {{ o.last_name }}</div>
+                      <div class="text-xs font-mono tabular text-[#76838c] mt-0.5">{{ o.order_no }}</div>
+                    </div>
+                    <span :class="statusCls(o.status)" class="shrink-0">{{ o.status }}</span>
                   </div>
-                </td>
-                <td class="p-3">
-                  <a v-if="o.attachment_path" :href="o.attachment_path" target="_blank" class="text-indigo-600 hover:underline text-xs font-medium">查看附件</a>
-                  <span v-else class="text-slate-400 text-xs">未上传</span>
-                </td>
-                <td class="p-3">
-                  <span class="px-2 py-0.5 rounded text-xs" :class="o.status === '待发卡，请联系对接人' ? 'bg-amber-100 text-amber-800 font-medium' : 'bg-indigo-50 text-indigo-700'">{{ o.status }}</span>
-                </td>
-                <td class="p-3">
-                  <select :value="o.status" @change="e => adminChangeOrderStatus(o.id, e.target.value)" class="border rounded px-2 py-1 text-xs">
-                    <option v-for="s in meta.order_statuses" :key="s" :value="s">{{ s }}</option>
-                  </select>
-                </td>
-                <td class="p-3">
-                  <button @click="adminOrderDetail = o" class="text-indigo-600 hover:underline text-xs font-medium">详情</button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- 管理员：售后审核 -->
-      <section v-if="tab==='admin_aftersales'" class="space-y-4">
-        <h2 class="text-xl font-bold">售后审核与退款入账</h2>
-        <div class="space-y-3">
-          <div v-for="t in tickets" :key="t.id" class="bg-white p-4 rounded-xl shadow-sm border flex flex-wrap justify-between items-center gap-4">
-            <div class="text-sm">
-              <div class="font-semibold">{{ t.ticket_no }} ｜ 关联订单#{{ t.order_id }} ｜ 客户#{{ t.account_id }}</div>
-              <div class="text-slate-600 mt-1">原因：{{ t.reason }}</div>
-              <div v-if="t.attachment_paths && t.attachment_paths.length" class="flex flex-wrap items-center gap-2 mt-1.5">
-                <span class="text-xs text-slate-500">售后凭证：</span>
-                <a v-for="(p, idx) in t.attachment_paths" :key="idx" :href="p" target="_blank" class="text-xs text-indigo-600 hover:underline">凭证 {{ idx + 1 }}</a>
+                  <div class="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs text-[#4d5a63]">
+                    <div><span class="text-[#76838c]">类别：</span>{{ o.category }}</div>
+                    <div><span class="text-[#76838c]">日期：</span><span class="tabular">{{ o.departure_date || '-' }}</span></div>
+                    <div class="col-span-2"><span class="text-[#76838c]">航司：</span>{{ o.airline || '-' }}</div>
+                    <div class="col-span-2"><span class="text-[#76838c]">行程：</span>{{ o.departure_location || '-' }} → {{ o.arrival_location || '-' }}</div>
+                    <div class="col-span-2"><span class="text-[#76838c]">常旅客卡号：</span><span class="font-mono tabular text-[#12191e]">{{ o.frequent_flyer_no || '-' }}</span></div>
+                  </div>
+                  <div v-if="o.attachment_path" class="pt-1">
+                    <a :href="o.attachment_path" target="_blank" class="btn btn-soft btn-sm">查看行程单/机票截图</a>
+                  </div>
+                </div>
               </div>
-              <div class="text-xs text-slate-400 mt-1">状态：{{ t.status }} ｜ 已退：¥{{ t.refund_amount }}</div>
-            </div>
-            <div v-if="t.status==='待审核'" class="flex items-center gap-2">
-              <input v-model.number="t._refund" type="number" step="0.01" placeholder="退回储蓄金额" class="w-32 border rounded px-2 py-1 text-sm" />
-              <input v-model="t._note" placeholder="审核备注" class="w-40 border rounded px-2 py-1 text-sm" />
-              <button @click="reviewTicket(t, '已通过')" class="bg-emerald-600 text-white px-3 py-1 rounded text-sm">通过并退款</button>
-              <button @click="reviewTicket(t, '已驳回')" class="bg-red-600 text-white px-3 py-1 rounded text-sm">驳回</button>
-            </div>
-          </div>
-        </div>
-      </section>
 
-      <!-- 管理员：客户账户管理与系统设置 -->
-      <section v-if="tab==='admin_customers'" class="space-y-6">
-        <h2 class="text-xl font-bold">客户账户管理与系统配置</h2>
-
-        <div class="bg-white p-5 rounded-xl shadow-sm border flex flex-wrap items-center gap-3">
-          <label class="text-sm font-medium">单个客户最大允许「待完善信息」订单数：</label>
-          <input v-model.number="configMaxIncomplete" type="number" min="1" class="w-24 border rounded px-2 py-1 text-sm" />
-          <button @click="saveConfig" class="bg-indigo-600 text-white px-4 py-1.5 rounded text-sm">保存上限</button>
-        </div>
-
-        <form @submit.prevent="createCustomer" class="bg-white p-5 rounded-xl shadow-sm border space-y-3">
-          <h3 class="font-semibold">新增客户账户</h3>
-          <div class="grid grid-cols-1 md:grid-cols-6 gap-3">
-            <input v-model="newCustForm.username" required placeholder="登录账号 *" class="border rounded-lg px-3 py-2 text-sm" />
-            <input v-model="newCustForm.password" type="password" required placeholder="初始密码（≥4位）*" class="border rounded-lg px-3 py-2 text-sm" />
-            <input v-model="newCustForm.display_name" placeholder="客户名称" class="border rounded-lg px-3 py-2 text-sm" />
-            <input v-model="newCustForm.contact_person" placeholder="对接人" class="border rounded-lg px-3 py-2 text-sm" />
-            <input v-model="newCustForm.tier_level" placeholder="会员等级（如 黄金会员）" class="border rounded-lg px-3 py-2 text-sm" />
-            <input v-model.number="newCustForm.balance" type="number" step="0.01" placeholder="初始储蓄金额" class="border rounded-lg px-3 py-2 text-sm" />
+              <!-- 桌面端表格 -->
+              <div class="hidden md:block overflow-x-auto">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>订单号</th>
+                      <th>姓名</th>
+                      <th>类别</th>
+                      <th>航司</th>
+                      <th>常旅客卡号</th>
+                      <th>行程</th>
+                      <th>日期</th>
+                      <th>状态</th>
+                      <th>行程单/机票截图</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="o in orders" :key="o.id">
+                      <td class="font-mono text-xs tabular text-[#55626b]">{{ o.order_no }}</td>
+                      <td class="font-medium">{{ o.first_name }} {{ o.last_name }}</td>
+                      <td>{{ o.category }}</td>
+                      <td class="text-[#4d5a63]">{{ o.airline || '-' }}</td>
+                      <td class="font-mono text-xs tabular">{{ o.frequent_flyer_no || '-' }}</td>
+                      <td>{{ o.departure_location || '-' }} → {{ o.arrival_location || '-' }}</td>
+                      <td class="tabular">{{ o.departure_date || '-' }}</td>
+                      <td><span :class="statusCls(o.status)">{{ o.status }}</span></td>
+                      <td>
+                        <a v-if="o.attachment_path" :href="o.attachment_path" target="_blank" class="text-brand hover:underline text-xs font-medium">查看</a>
+                        <span v-else class="text-[#76838c]">-</span>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </template>
           </div>
-          <button class="bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm">添加客户</button>
-        </form>
+        </section>
 
-        <div v-if="editingCust" class="bg-indigo-50 border border-indigo-200 p-5 rounded-xl space-y-3">
-          <div class="flex justify-between items-center">
-            <h3 class="font-semibold text-indigo-900">编辑客户 #{{ editingCust.id }}（{{ editingCust.username }}）</h3>
-            <button @click="editingCust=null" class="text-sm text-slate-600">取消</button>
+        <!-- ==================== 客户：售后申请 ==================== -->
+        <section v-if="tab==='aftersales'" class="space-y-5">
+          <div>
+            <h1 class="text-xl md:text-2xl font-semibold tracking-tight">售后申请与进度</h1>
+            <p class="mt-0.5 text-sm text-[#55626b]">先选择订单查看详情，再填写原因并上传凭证</p>
           </div>
-          <div class="grid grid-cols-1 md:grid-cols-5 gap-3">
-            <div>
-              <label class="block text-xs text-slate-600 mb-1">客户名称</label>
-              <input v-model="editingCust.display_name" class="w-full bg-white border rounded-lg px-3 py-1.5 text-sm" />
-            </div>
-            <div>
-              <label class="block text-xs text-slate-600 mb-1">对接人</label>
-              <input v-model="editingCust.contact_person" placeholder="请输入对接人" class="w-full bg-white border rounded-lg px-3 py-1.5 text-sm" />
-            </div>
-            <div>
-              <label class="block text-xs text-slate-600 mb-1">客户等级</label>
-              <input v-model="editingCust.tier_level" class="w-full bg-white border rounded-lg px-3 py-1.5 text-sm" />
-            </div>
-            <div>
-              <label class="block text-xs text-slate-600 mb-1">储蓄余额</label>
-              <input v-model.number="editingCust.balance" type="number" step="0.01" class="w-full bg-white border rounded-lg px-3 py-1.5 text-sm" />
-            </div>
-            <div>
-              <label class="block text-xs text-slate-600 mb-1">强制修改密码（留空则不改）</label>
-              <input v-model="editingCust._new_password" type="password" placeholder="输入新密码" class="w-full bg-white border rounded-lg px-3 py-1.5 text-sm" />
-            </div>
-          </div>
-          <div class="flex items-center gap-4">
-            <label class="text-sm flex items-center gap-1.5">
-              <input type="checkbox" v-model="editingCust.is_active" /> 账号启用
-            </label>
-            <button @click="saveCustomerEdit" class="bg-indigo-600 text-white px-4 py-1.5 rounded-lg text-sm">保存修改</button>
-          </div>
-        </div>
 
-        <div class="bg-white rounded-xl shadow-sm border overflow-x-auto">
-          <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 border-b">
-              <tr>
-                <th class="p-3">ID</th><th class="p-3">用户名</th><th class="p-3">名称</th>
-                <th class="p-3">对接人</th><th class="p-3">等级</th><th class="p-3">储蓄余额</th><th class="p-3">状态</th><th class="p-3">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="c in adminCustomers" :key="c.id" class="border-b">
-                <td class="p-3">#{{ c.id }}</td>
-                <td class="p-3 font-medium">{{ c.username }}</td>
-                <td class="p-3">{{ c.display_name }}</td>
-                <td class="p-3">{{ c.contact_person || '-' }}</td>
-                <td class="p-3">{{ c.tier_level }}</td>
-                <td class="p-3 text-emerald-600 font-semibold">¥{{ c.balance }}</td>
-                <td class="p-3">
-                  <span class="px-2 py-0.5 rounded text-xs" :class="c.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'">
-                    {{ c.is_active ? '启用' : '停用' }}
+          <form @submit.prevent="submitAfterSales" class="panel p-4 md:p-6 space-y-4 max-w-2xl">
+            <div>
+              <label class="block text-sm font-medium text-[#12191e] mb-1.5">1. 选择订单</label>
+              <select v-model="asForm.order_id" required class="field">
+                <option value="">请选择需要售后的订单</option>
+                <option v-for="o in allOrders" :key="o.id" :value="o.id">{{ o.order_no }} - {{ o.first_name }} {{ o.last_name }} ({{ o.status }})</option>
+              </select>
+            </div>
+
+            <div v-if="!selectedAfterSalesOrder" class="rounded-xl bg-[#f9fafb] border border-dashed border-[#cdd4da] p-4 text-sm text-[#55626b]">
+              请先选择一个订单，系统将自动展示该订单的详细信息，随后填写售后原因并上传凭证。
+            </div>
+
+            <template v-else>
+              <div class="rounded-xl bg-[#f4f9fb] border border-[#cde1ea] p-4 space-y-2.5 text-sm">
+                <div class="font-semibold text-brand flex items-center justify-between gap-2">
+                  <span>已选订单信息</span>
+                  <span :class="statusCls(selectedAfterSalesOrder.status)">{{ selectedAfterSalesOrder.status }}</span>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-[#12191e]">
+                  <div><span class="text-[#55626b]">订单号：</span><span class="font-mono text-xs tabular">{{ selectedAfterSalesOrder.order_no }}</span></div>
+                  <div><span class="text-[#55626b]">乘客姓名：</span>{{ selectedAfterSalesOrder.first_name }} {{ selectedAfterSalesOrder.last_name }}</div>
+                  <div><span class="text-[#55626b]">订单类别：</span>{{ selectedAfterSalesOrder.category }}</div>
+                  <div><span class="text-[#55626b]">起飞日期：</span><span class="tabular">{{ selectedAfterSalesOrder.departure_date || '未填写' }}</span></div>
+                  <div><span class="text-[#55626b]">航空公司：</span>{{ selectedAfterSalesOrder.airline || '未填写' }}</div>
+                  <div><span class="text-[#55626b]">常旅客卡号：</span><span class="font-mono text-xs tabular">{{ selectedAfterSalesOrder.frequent_flyer_no || '未填写' }}</span></div>
+                  <div class="sm:col-span-2"><span class="text-[#55626b]">起降行程：</span>{{ selectedAfterSalesOrder.departure_location || '-' }} → {{ selectedAfterSalesOrder.arrival_location || '-' }}</div>
+                  <div class="sm:col-span-2">
+                    <span class="text-[#55626b]">行程单/机票截图：</span>
+                    <a v-if="selectedAfterSalesOrder.attachment_path" :href="selectedAfterSalesOrder.attachment_path" target="_blank" class="text-brand underline text-xs font-medium">查看已上传截图</a>
+                    <span v-else class="text-[#76838c]">未上传</span>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-sm font-medium text-[#12191e] mb-1.5">2. 填写售后原因</label>
+                <textarea v-model="asForm.reason" required rows="3" class="field" placeholder="请详细描述售后原因"></textarea>
+              </div>
+              <div>
+                <label class="block text-sm font-medium text-[#12191e] mb-1.5">3. 上传售后凭证（图片/视频，可多选，自动压缩）</label>
+                <label class="dropzone flex flex-col items-center justify-center gap-2 px-4 py-6 cursor-pointer" :class="asCompressing ? 'opacity-70 pointer-events-none' : ''">
+                  <span class="btn btn-primary btn-sm">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M12 4v12m0-12l-4 4m4-4l4 4"/></svg>
+                    {{ asCompressing ? '正在压缩...' : '选择售后凭证文件' }}
                   </span>
-                </td>
-                <td class="p-3 space-x-2">
-                  <button @click="startEditCustomer(c)" class="text-indigo-600 hover:underline text-xs">编辑 / 改密</button>
-                  <button @click="deleteCustomer(c)" class="text-red-600 hover:underline text-xs">删除</button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- 管理员：公告管理（支持发布与撤回） -->
-      <section v-if="tab==='admin_announcements'" class="space-y-6">
-        <h2 class="text-xl font-bold">强制公告管理</h2>
-        <form @submit.prevent="publishAnnouncement" class="bg-white p-5 rounded-xl shadow-sm border space-y-3 max-w-xl">
-          <input v-model="annForm.title" required placeholder="公告标题" class="w-full border rounded-lg px-3 py-2 text-sm" />
-          <textarea v-model="annForm.content" required rows="3" placeholder="公告内容（客户登录后点击一次确认即可）" class="w-full border rounded-lg px-3 py-2 text-sm"></textarea>
-          <button class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm">发布强制公告</button>
-        </form>
-        <div class="space-y-2">
-          <div v-for="a in adminAnnouncements" :key="a.id" class="bg-white p-4 rounded-xl border text-sm flex justify-between items-start gap-4">
-            <div>
-              <div class="font-semibold flex items-center gap-2">
-                <span>{{ a.title }}</span>
-                <span class="px-2 py-0.5 rounded text-xs" :class="a.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'">
-                  {{ a.is_active ? '生效中' : '已撤回' }}
-                </span>
+                  <span class="text-xs text-[#55626b] text-center">{{ asCompressing ? asCompressText : '支持图片或视频格式，上传前自动压缩' }}</span>
+                  <input ref="asFileInput" type="file" multiple accept="image/*,video/*" @change="onAsFilesChange" class="hidden" :disabled="asCompressing" />
+                </label>
+                <div v-if="asForm.files.length" class="mt-3 space-y-2">
+                  <div class="flex items-center justify-between text-xs text-[#55626b]">
+                    <span>已选择 {{ asForm.files.length }} 个文件</span>
+                    <button type="button" @click="clearAsFiles" class="text-[#b42318] hover:underline" :disabled="asCompressing">清空</button>
+                  </div>
+                  <div class="flex flex-wrap gap-2">
+                    <span v-for="(item, idx) in asForm.files" :key="`${item.name}-${idx}`" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#f1f3f4] border border-[#e2e6ea] text-xs text-[#12191e]">
+                      <span class="max-w-[160px] sm:max-w-[200px] truncate">{{ item.name }}</span>
+                      <span class="text-[#166534] tabular shrink-0">{{ item.sizeLabel }}</span>
+                      <button type="button" @click="removeAsFile(idx)" class="text-[#76838c] hover:text-[#b42318] font-bold leading-none pl-0.5">×</button>
+                    </span>
+                  </div>
+                </div>
               </div>
-              <div class="text-slate-600 mt-1 whitespace-pre-wrap">{{ a.content }}</div>
-            </div>
-            <button v-if="a.is_active" @click="revokeAnnouncement(a.id)" class="bg-amber-500 hover:bg-amber-600 text-white px-3 py-1 rounded text-xs shrink-0">
-              撤回公告
-            </button>
-          </div>
-        </div>
-      </section>
+              <button :disabled="asCompressing || uploadState.active" class="btn btn-primary w-full sm:w-auto">
+                {{ asCompressing ? '压缩中，请稍候...' : uploadState.active ? `上传中 ${uploadState.hasProgress ? uploadState.progress + '%' : '...'}` : '提交售后申请' }}
+              </button>
+            </template>
+          </form>
 
-      <!-- 管理员：安全告警 -->
-      <section v-if="tab==='admin_alerts'" class="space-y-4">
-        <h2 class="text-xl font-bold text-red-700">越权访问安全告警中心</h2>
-        <div v-if="!adminAlerts.length" class="bg-white p-6 rounded-xl border text-sm text-slate-400">暂无越权告警记录</div>
-        <div v-else class="space-y-2">
-          <div v-for="al in adminAlerts" :key="al.id" class="bg-red-50 border border-red-200 p-4 rounded-xl text-sm">
-            <div class="font-semibold text-red-800">账号：{{ al.username }} ｜ 目标：{{ al.target_resource }}</div>
-            <div class="text-red-700 mt-1">{{ al.detail }}</div>
-            <div class="text-xs text-red-500 mt-1">{{ al.created_at.slice(0,19).replace('T',' ') }}</div>
+          <div class="panel overflow-hidden">
+            <div v-if="!tickets.length" class="px-5 py-8 text-center text-sm text-[#76838c]">暂无售后申请记录</div>
+            <template v-else>
+              <!-- 手机端卡片 -->
+              <div class="md:hidden divide-y divide-[#eef1f3]">
+                <div v-for="t in tickets" :key="`mt-${t.id}`" class="p-4 space-y-2">
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="font-mono text-xs tabular font-medium">{{ t.ticket_no }}</div>
+                    <span :class="statusCls(t.status)">{{ t.status }}</span>
+                  </div>
+                  <div class="text-sm text-[#12191e]">{{ t.reason }}</div>
+                  <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#55626b]">
+                    <span>关联订单 #{{ t.order_id }}</span>
+                    <span class="text-[#166534] font-medium tabular">退回 ¥{{ t.refund_amount }}</span>
+                  </div>
+                  <div v-if="t.admin_note" class="text-xs text-[#76838c]">管理员备注：{{ t.admin_note }}</div>
+                </div>
+              </div>
+              <!-- 桌面端表格 -->
+              <div class="hidden md:block overflow-x-auto">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>售后单号</th>
+                      <th>关联订单ID</th>
+                      <th>原因</th>
+                      <th>状态</th>
+                      <th>退回储蓄</th>
+                      <th>管理员备注</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="t in tickets" :key="t.id">
+                      <td class="font-mono text-xs tabular">{{ t.ticket_no }}</td>
+                      <td class="tabular">#{{ t.order_id }}</td>
+                      <td>{{ t.reason }}</td>
+                      <td><span :class="statusCls(t.status)">{{ t.status }}</span></td>
+                      <td class="text-[#166534] font-medium tabular">¥{{ t.refund_amount }}</td>
+                      <td class="text-[#55626b]">{{ t.admin_note || '-' }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </template>
           </div>
-        </div>
-      </section>
+        </section>
+
+        <!-- ==================== 客户：账户与子账户 ==================== -->
+        <section v-if="tab==='account'" class="space-y-5">
+          <div>
+            <h1 class="text-xl md:text-2xl font-semibold tracking-tight">账户管理</h1>
+            <p class="mt-0.5 text-sm text-[#55626b]">查看账户资料、修改密码与管理子账户</p>
+          </div>
+
+          <div class="panel p-4 md:p-6 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 class="font-semibold text-[15px]">账户资料</h2>
+              <span class="text-xs text-[#76838c]">客户名称与对接人仅支持由管理员设置</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 text-sm">
+              <div>
+                <label class="block text-xs text-[#76838c] mb-1">登录账号</label>
+                <input :value="user.username" disabled class="field" />
+              </div>
+              <div>
+                <label class="block text-xs text-[#76838c] mb-1">客户等级</label>
+                <input :value="user.tier_level" disabled class="field" />
+              </div>
+              <div>
+                <label class="block text-xs text-[#76838c] mb-1">当前储蓄金额</label>
+                <input :value="`¥${user.balance}`" disabled class="field tabular !text-[#166534] font-medium" />
+              </div>
+              <div>
+                <label class="block text-xs text-[#76838c] mb-1">客户名称</label>
+                <input :value="user.display_name || '-'" disabled class="field" />
+              </div>
+              <div>
+                <label class="block text-xs text-[#76838c] mb-1">对接人</label>
+                <input :value="user.contact_person || '未设置'" disabled class="field" />
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <form @submit.prevent="changePassword" class="panel p-4 md:p-6 space-y-3.5">
+              <h2 class="font-semibold text-[15px]">修改当前账号密码</h2>
+              <input v-model="pwdForm.old_password" type="password" required placeholder="原密码" class="field" />
+              <input v-model="pwdForm.new_password" type="password" required placeholder="新密码（至少4位）" class="field" />
+              <button class="btn btn-primary w-full sm:w-auto">保存新密码</button>
+            </form>
+
+            <div v-if="user.role==='customer'" class="panel p-4 md:p-6 space-y-3.5">
+              <h2 class="font-semibold text-[15px]">创建子账户</h2>
+              <form @submit.prevent="createSub" class="space-y-3">
+                <input v-model="subForm.username" required placeholder="子账户登录名" class="field" />
+                <input v-model="subForm.display_name" placeholder="显示名称" class="field" />
+                <input v-model="subForm.password" type="password" required placeholder="初始密码" class="field" />
+                <button class="btn btn-dark w-full sm:w-auto">添加子账户</button>
+              </form>
+              <div v-if="subaccounts.length" class="pt-3 border-t border-[#eef1f3] space-y-2 text-sm">
+                <div v-for="s in subaccounts" :key="s.id" class="flex justify-between items-center py-1">
+                  <span>{{ s.username }} <span class="text-[#76838c]">({{ s.display_name }})</span></span>
+                  <span class="badge" :class="s.is_active ? 'badge-success' : 'badge-danger'">{{ s.is_active ? '正常' : '停用' }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel overflow-hidden">
+            <div class="px-4 py-3.5 md:px-5 border-b border-[#eef1f3]">
+              <h2 class="font-semibold text-[15px]">账户与子账户操作日志</h2>
+            </div>
+            <div v-if="!auditLogs.length" class="px-5 py-6 text-center text-sm text-[#76838c]">暂无日志记录</div>
+            <template v-else>
+              <div class="md:hidden divide-y divide-[#eef1f3]">
+                <div v-for="l in auditLogs" :key="`ml-${l.id}`" class="p-4 space-y-1 text-sm">
+                  <div class="flex justify-between items-center gap-2">
+                    <span class="font-medium">{{ l.action }}</span>
+                    <span class="text-[11px] tabular text-[#76838c]">{{ l.created_at.slice(0,19).replace('T',' ') }}</span>
+                  </div>
+                  <div class="text-xs text-[#4d5a63]">{{ l.operator_username }} · {{ l.detail }}</div>
+                </div>
+              </div>
+              <div class="hidden md:block overflow-x-auto">
+                <table class="data-table">
+                  <thead>
+                    <tr><th>时间</th><th>操作人</th><th>动作</th><th>详情</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="l in auditLogs" :key="l.id">
+                      <td class="text-xs tabular text-[#76838c] whitespace-nowrap">{{ l.created_at.slice(0,19).replace('T',' ') }}</td>
+                      <td class="font-medium">{{ l.operator_username }}</td>
+                      <td>{{ l.action }}</td>
+                      <td class="text-[#4d5a63]">{{ l.detail }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </template>
+          </div>
+        </section>
+
+        <!-- ==================== 管理员：全量订单 ==================== -->
+        <section v-if="tab==='admin_orders'" class="space-y-5">
+          <div class="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h1 class="text-xl md:text-2xl font-semibold tracking-tight">全量订单管理</h1>
+              <p class="mt-0.5 text-sm text-[#55626b]">管理全部客户订单、状态、常旅客卡号与附件</p>
+            </div>
+            <span class="text-xs text-[#76838c] tabular">共 {{ orders.length }} 条订单</span>
+          </div>
+
+          <div class="panel overflow-hidden">
+            <div v-if="!orders.length" class="px-5 py-10 text-center text-sm text-[#76838c]">暂无订单记录</div>
+            <template v-else>
+              <!-- 手机端卡片 -->
+              <div class="md:hidden divide-y divide-[#eef1f3]">
+                <div v-for="o in orders" :key="`mao-${o.id}`" class="p-4 space-y-3">
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="font-semibold text-[#12191e]">{{ o.first_name }} {{ o.last_name }} <span class="text-xs font-normal text-[#76838c]">#{{ o.account_id }}</span></div>
+                      <div class="text-xs font-mono tabular text-[#76838c] mt-0.5">{{ o.order_no }}</div>
+                    </div>
+                    <span :class="statusCls(o.status)" class="shrink-0">{{ o.status }}</span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-[#4d5a63]">
+                    <div><span class="text-[#76838c]">类别：</span>{{ o.category }}</div>
+                    <div><span class="text-[#76838c]">日期：</span><span class="tabular">{{ o.departure_date || '-' }}</span></div>
+                    <div class="col-span-2"><span class="text-[#76838c]">航司：</span>{{ o.airline || '-' }}</div>
+                    <div class="col-span-2"><span class="text-[#76838c]">行程：</span>{{ o.departure_location || '-' }} → {{ o.arrival_location || '-' }}</div>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <input v-model="o._ffn" placeholder="输入常旅客卡号" class="field font-mono text-sm flex-1" />
+                    <button @click="adminSaveOrderFFN(o)" class="btn btn-primary btn-sm shrink-0 min-h-[42px]">保存</button>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <select :value="o.status" @change="e => adminChangeOrderStatus(o.id, e.target.value)" class="field flex-1 text-sm">
+                      <option v-for="s in meta.order_statuses" :key="s" :value="s">{{ s }}</option>
+                    </select>
+                    <button @click="adminOrderDetail = o" class="btn btn-soft btn-sm shrink-0 min-h-[42px]">详情</button>
+                  </div>
+                  <div v-if="o.attachment_path">
+                    <a :href="o.attachment_path" target="_blank" class="text-brand hover:underline text-xs font-medium">查看附件</a>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 桌面端表格 -->
+              <div class="hidden md:block overflow-x-auto">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>订单号</th>
+                      <th>归属客户</th>
+                      <th>姓名</th>
+                      <th>类别</th>
+                      <th>航司</th>
+                      <th>行程</th>
+                      <th>起飞日期</th>
+                      <th>常旅客卡号</th>
+                      <th>附件</th>
+                      <th>当前状态</th>
+                      <th>修改状态</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="o in orders" :key="o.id">
+                      <td class="font-mono text-xs tabular text-[#55626b] whitespace-nowrap">{{ o.order_no }}</td>
+                      <td class="tabular whitespace-nowrap">#{{ o.account_id }}</td>
+                      <td class="font-medium whitespace-nowrap">{{ o.first_name }} {{ o.last_name }}</td>
+                      <td class="whitespace-nowrap">{{ o.category }}</td>
+                      <td class="text-[#4d5a63] whitespace-nowrap">{{ o.airline || '-' }}</td>
+                      <td class="whitespace-nowrap">{{ o.departure_location || '-' }} → {{ o.arrival_location || '-' }}</td>
+                      <td class="tabular whitespace-nowrap">{{ o.departure_date || '-' }}</td>
+                      <td>
+                        <div class="flex items-center gap-1.5">
+                          <input v-model="o._ffn" placeholder="输入常旅客卡号" class="border border-[#cdd4da] rounded-lg px-2 py-1 text-xs font-mono w-32 focus:outline-none focus:border-brand" />
+                          <button @click="adminSaveOrderFFN(o)" class="btn btn-primary btn-sm shrink-0">保存</button>
+                        </div>
+                      </td>
+                      <td class="whitespace-nowrap">
+                        <a v-if="o.attachment_path" :href="o.attachment_path" target="_blank" class="text-brand hover:underline text-xs font-medium">查看附件</a>
+                        <span v-else class="text-[#76838c] text-xs">未上传</span>
+                      </td>
+                      <td class="whitespace-nowrap">
+                        <span :class="statusCls(o.status)">{{ o.status }}</span>
+                      </td>
+                      <td>
+                        <select :value="o.status" @change="e => adminChangeOrderStatus(o.id, e.target.value)" class="border border-[#cdd4da] rounded-lg px-2 py-1 text-xs bg-white focus:outline-none focus:border-brand">
+                          <option v-for="s in meta.order_statuses" :key="s" :value="s">{{ s }}</option>
+                        </select>
+                      </td>
+                      <td class="whitespace-nowrap">
+                        <button @click="adminOrderDetail = o" class="text-brand hover:underline text-xs font-medium">详情</button>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </template>
+          </div>
+        </section>
+
+        <!-- ==================== 管理员：售后审核 ==================== -->
+        <section v-if="tab==='admin_aftersales'" class="space-y-5">
+          <div>
+            <h1 class="text-xl md:text-2xl font-semibold tracking-tight">售后审核与退款入账</h1>
+            <p class="mt-0.5 text-sm text-[#55626b]">核查售后凭证并处理退款</p>
+          </div>
+          <div v-if="!tickets.length" class="panel px-5 py-10 text-center text-sm text-[#76838c]">暂无售后工单</div>
+          <div v-else class="space-y-3">
+            <div v-for="t in tickets" :key="t.id" class="panel p-4 md:p-5 flex flex-col lg:flex-row lg:justify-between lg:items-center gap-4">
+              <div class="text-sm space-y-1.5 min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="font-semibold font-mono tabular">{{ t.ticket_no }}</span>
+                  <span :class="statusCls(t.status)">{{ t.status }}</span>
+                </div>
+                <div class="text-xs text-[#76838c] tabular">关联订单 #{{ t.order_id }} · 客户 #{{ t.account_id }} · 已退 ¥{{ t.refund_amount }}</div>
+                <div class="text-[#12191e]">原因：{{ t.reason }}</div>
+                <div v-if="t.attachment_paths && t.attachment_paths.length" class="flex flex-wrap items-center gap-2 pt-0.5">
+                  <span class="text-xs text-[#76838c]">售后凭证：</span>
+                  <a v-for="(p, idx) in t.attachment_paths" :key="idx" :href="p" target="_blank" class="badge badge-accent hover:underline">凭证 {{ idx + 1 }}</a>
+                </div>
+              </div>
+              <div v-if="t.status==='待审核'" class="grid grid-cols-1 sm:grid-cols-2 lg:flex items-center gap-2 shrink-0">
+                <input v-model.number="t._refund" type="number" step="0.01" placeholder="退回储蓄金额" class="field lg:w-32" />
+                <input v-model="t._note" placeholder="审核备注" class="field lg:w-40" />
+                <button @click="reviewTicket(t, '已通过')" class="btn btn-success btn-sm min-h-[42px] lg:min-h-[38px]">通过并退款</button>
+                <button @click="reviewTicket(t, '已驳回')" class="btn btn-danger btn-sm min-h-[42px] lg:min-h-[38px]">驳回</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== 管理员：客户账户管理与系统设置 ==================== -->
+        <section v-if="tab==='admin_customers'" class="space-y-5">
+          <div>
+            <h1 class="text-xl md:text-2xl font-semibold tracking-tight">客户与系统设置</h1>
+            <p class="mt-0.5 text-sm text-[#55626b]">管理客户账户、对接人与全局规则</p>
+          </div>
+
+          <div class="panel p-4 md:p-5 flex flex-col sm:flex-row sm:items-center gap-3">
+            <label class="text-sm font-medium text-[#12191e]">单个客户最大允许「待完善信息」订单数：</label>
+            <div class="flex items-center gap-2">
+              <input v-model.number="configMaxIncomplete" type="number" min="1" class="field w-24 tabular" />
+              <button @click="saveConfig" class="btn btn-primary shrink-0">保存上限</button>
+            </div>
+          </div>
+
+          <form @submit.prevent="createCustomer" class="panel p-4 md:p-5 space-y-3.5">
+            <h2 class="font-semibold text-[15px]">新增客户账户</h2>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <input v-model="newCustForm.username" required placeholder="登录账号 *" class="field" />
+              <input v-model="newCustForm.password" type="password" required placeholder="初始密码（≥4位）*" class="field" />
+              <input v-model="newCustForm.display_name" placeholder="客户名称" class="field" />
+              <input v-model="newCustForm.contact_person" placeholder="对接人" class="field" />
+              <input v-model="newCustForm.tier_level" placeholder="会员等级（如 黄金会员）" class="field" />
+              <input v-model.number="newCustForm.balance" type="number" step="0.01" placeholder="初始储蓄金额" class="field tabular" />
+            </div>
+            <button class="btn btn-success w-full sm:w-auto">添加客户</button>
+          </form>
+
+          <div v-if="editingCust" class="panel border-[#c5dbe5] bg-[#f4f9fb] p-4 md:p-5 space-y-3.5">
+            <div class="flex justify-between items-center">
+              <h2 class="font-semibold text-brand">编辑客户 #{{ editingCust.id }}（{{ editingCust.username }}）</h2>
+              <button @click="editingCust=null" class="text-sm text-[#55626b] hover:text-[#12191e]">取消</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div>
+                <label class="block text-xs text-[#55626b] mb-1">客户名称</label>
+                <input v-model="editingCust.display_name" class="field" />
+              </div>
+              <div>
+                <label class="block text-xs text-[#55626b] mb-1">对接人</label>
+                <input v-model="editingCust.contact_person" placeholder="请输入对接人" class="field" />
+              </div>
+              <div>
+                <label class="block text-xs text-[#55626b] mb-1">客户等级</label>
+                <input v-model="editingCust.tier_level" class="field" />
+              </div>
+              <div>
+                <label class="block text-xs text-[#55626b] mb-1">储蓄余额</label>
+                <input v-model.number="editingCust.balance" type="number" step="0.01" class="field tabular" />
+              </div>
+              <div>
+                <label class="block text-xs text-[#55626b] mb-1">强制修改密码（留空则不改）</label>
+                <input v-model="editingCust._new_password" type="password" placeholder="输入新密码" class="field" />
+              </div>
+              <div class="flex items-end pb-1">
+                <label class="text-sm flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" v-model="editingCust.is_active" class="w-4 h-4 accent-[#0b4f6c]" /> 账号启用
+                </label>
+              </div>
+            </div>
+            <button @click="saveCustomerEdit" class="btn btn-primary w-full sm:w-auto">保存修改</button>
+          </div>
+
+          <div class="panel overflow-hidden">
+            <div v-if="!adminCustomers.length" class="px-5 py-8 text-center text-sm text-[#76838c]">暂无客户账户</div>
+            <template v-else>
+              <!-- 手机端卡片 -->
+              <div class="md:hidden divide-y divide-[#eef1f3]">
+                <div v-for="c in adminCustomers" :key="`mc-${c.id}`" class="p-4 space-y-2">
+                  <div class="flex items-start justify-between gap-2">
+                    <div>
+                      <div class="font-semibold">{{ c.display_name || c.username }} <span class="text-xs font-normal text-[#76838c]">#{{ c.id }}</span></div>
+                      <div class="text-xs text-[#76838c]">{{ c.username }} · {{ c.tier_level }}</div>
+                    </div>
+                    <span class="badge" :class="c.is_active ? 'badge-success' : 'badge-danger'">{{ c.is_active ? '启用' : '停用' }}</span>
+                  </div>
+                  <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#4d5a63]">
+                    <span>对接人：{{ c.contact_person || '-' }}</span>
+                    <span class="text-[#166534] font-semibold tabular">余额 ¥{{ c.balance }}</span>
+                  </div>
+                  <div class="flex gap-2 pt-1">
+                    <button @click="startEditCustomer(c)" class="btn btn-soft btn-sm">编辑 / 改密</button>
+                    <button @click="deleteCustomer(c)" class="btn btn-sm bg-[#fef3f2] text-[#b42318] border border-[#f7c9c5]">删除</button>
+                  </div>
+                </div>
+              </div>
+              <!-- 桌面端表格 -->
+              <div class="hidden md:block overflow-x-auto">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>ID</th><th>用户名</th><th>名称</th><th>对接人</th><th>等级</th><th>储蓄余额</th><th>状态</th><th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="c in adminCustomers" :key="c.id">
+                      <td class="tabular">#{{ c.id }}</td>
+                      <td class="font-medium">{{ c.username }}</td>
+                      <td>{{ c.display_name }}</td>
+                      <td>{{ c.contact_person || '-' }}</td>
+                      <td>{{ c.tier_level }}</td>
+                      <td class="text-[#166534] font-semibold tabular">¥{{ c.balance }}</td>
+                      <td>
+                        <span class="badge" :class="c.is_active ? 'badge-success' : 'badge-danger'">{{ c.is_active ? '启用' : '停用' }}</span>
+                      </td>
+                      <td class="space-x-3 whitespace-nowrap">
+                        <button @click="startEditCustomer(c)" class="text-brand hover:underline text-xs font-medium">编辑 / 改密</button>
+                        <button @click="deleteCustomer(c)" class="text-[#b42318] hover:underline text-xs font-medium">删除</button>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </template>
+          </div>
+        </section>
+
+        <!-- ==================== 管理员：公告管理 ==================== -->
+        <section v-if="tab==='admin_announcements'" class="space-y-5">
+          <div>
+            <h1 class="text-xl md:text-2xl font-semibold tracking-tight">强制公告管理</h1>
+            <p class="mt-0.5 text-sm text-[#55626b]">发布或撤回登录强制公告</p>
+          </div>
+          <form @submit.prevent="publishAnnouncement" class="panel p-4 md:p-5 space-y-3 max-w-xl">
+            <input v-model="annForm.title" required placeholder="公告标题" class="field" />
+            <textarea v-model="annForm.content" required rows="3" placeholder="公告内容（客户登录后点击一次确认即可）" class="field"></textarea>
+            <button class="btn btn-primary w-full sm:w-auto">发布强制公告</button>
+          </form>
+          <div class="space-y-2.5">
+            <div v-for="a in adminAnnouncements" :key="a.id" class="panel p-4 text-sm flex flex-col sm:flex-row sm:justify-between sm:items-start gap-3">
+              <div class="min-w-0">
+                <div class="font-semibold flex flex-wrap items-center gap-2">
+                  <span>{{ a.title }}</span>
+                  <span class="badge" :class="a.is_active ? 'badge-success' : 'badge-muted'">{{ a.is_active ? '生效中' : '已撤回' }}</span>
+                </div>
+                <div class="text-[#4d5a63] mt-1.5 whitespace-pre-wrap leading-relaxed">{{ a.content }}</div>
+              </div>
+              <button v-if="a.is_active" @click="revokeAnnouncement(a.id)" class="btn btn-warn btn-sm shrink-0">撤回公告</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== 管理员：安全告警 ==================== -->
+        <section v-if="tab==='admin_alerts'" class="space-y-5">
+          <div>
+            <h1 class="text-xl md:text-2xl font-semibold tracking-tight text-[#b42318]">越权访问安全告警中心</h1>
+            <p class="mt-0.5 text-sm text-[#55626b]">记录并审计越权访问行为</p>
+          </div>
+          <div v-if="!adminAlerts.length" class="panel p-8 text-center text-sm text-[#76838c]">暂无越权告警记录</div>
+          <div v-else class="space-y-2.5">
+            <div v-for="al in adminAlerts" :key="al.id" class="rounded-xl bg-[#fef3f2] border border-[#f7c9c5] p-4 text-sm space-y-1">
+              <div class="font-semibold text-[#911c13]">账号：{{ al.username }} · 目标：{{ al.target_resource }}</div>
+              <div class="text-[#b42318]">{{ al.detail }}</div>
+              <div class="text-xs tabular text-[#b42318]/75">{{ al.created_at.slice(0,19).replace('T',' ') }}</div>
+            </div>
+          </div>
+        </section>
+      </div>
     </main>
+
+    <!-- 手机端底部导航栏 -->
+    <nav class="bottom-bar fixed bottom-0 left-0 right-0 z-30 flex md:hidden">
+      <template v-if="user.role !== 'admin'">
+        <button @click="tab='dashboard'" :class="mobileNavCls('dashboard')">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1v-9.5z"/></svg>
+          <span>主页</span>
+        </button>
+        <button @click="tab='orders'" :class="mobileNavCls('orders')">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+          <span>订单</span>
+        </button>
+        <button @click="tab='aftersales'" :class="mobileNavCls('aftersales')">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M18.364 5.636l-3.536 3.536m0 5.656l3.536 3.536M9.172 9.172L5.636 5.636m3.536 9.192l-3.536 3.536M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          <span>售后</span>
+        </button>
+        <button @click="tab='account'" :class="mobileNavCls('account')">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
+          <span>账户</span>
+        </button>
+      </template>
+      <template v-else>
+        <button @click="tab='admin_orders'" :class="mobileNavCls('admin_orders')">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+          <span>订单</span>
+        </button>
+        <button @click="tab='admin_aftersales'" :class="mobileNavCls('admin_aftersales')">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          <span>售后</span>
+        </button>
+        <button @click="tab='admin_customers'" :class="mobileNavCls('admin_customers')">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+          <span>客户</span>
+        </button>
+        <button @click="tab='admin_announcements'" :class="mobileNavCls('admin_announcements')">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z"/></svg>
+          <span>公告</span>
+        </button>
+        <button @click="tab='admin_alerts'" :class="mobileNavCls('admin_alerts')">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
+          <span>告警</span>
+        </button>
+      </template>
+    </nav>
   </div>
 
   <!-- 管理员：订单全部信息弹窗 -->
-  <div v-if="adminOrderDetail" class="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50" @click.self="adminOrderDetail = null">
-    <div class="bg-white max-w-2xl w-full rounded-2xl p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
-      <div class="flex items-center justify-between border-b pb-3">
+  <div v-if="adminOrderDetail" class="fixed inset-0 bg-[#12191e]/50 flex items-end sm:items-center justify-center p-0 sm:p-4 z-50" @click.self="adminOrderDetail = null">
+    <div class="bg-white max-w-2xl w-full rounded-t-2xl sm:rounded-2xl p-5 sm:p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-[#eef1f3] pb-3">
         <div>
-          <h3 class="text-lg font-bold text-slate-900">订单详情</h3>
-          <div class="text-xs font-mono text-slate-500 mt-0.5">{{ adminOrderDetail.order_no }}</div>
+          <h3 class="text-lg font-semibold text-[#12191e]">订单详情</h3>
+          <div class="text-xs font-mono tabular text-[#76838c] mt-0.5">{{ adminOrderDetail.order_no }}</div>
         </div>
-        <button @click="adminOrderDetail = null" class="text-slate-400 hover:text-slate-700 text-xl leading-none px-2">×</button>
+        <button @click="adminOrderDetail = null" class="text-[#76838c] hover:text-[#12191e] text-2xl leading-none px-2">×</button>
       </div>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-        <div class="p-2.5 rounded-lg bg-slate-50"><span class="text-slate-500">归属客户ID：</span>#{{ adminOrderDetail.account_id }}</div>
-        <div class="p-2.5 rounded-lg bg-slate-50"><span class="text-slate-500">创建人ID：</span>#{{ adminOrderDetail.created_by_id }}</div>
-        <div class="p-2.5 rounded-lg bg-slate-50"><span class="text-slate-500">First Name：</span>{{ adminOrderDetail.first_name }}</div>
-        <div class="p-2.5 rounded-lg bg-slate-50"><span class="text-slate-500">Last Name：</span>{{ adminOrderDetail.last_name }}</div>
-        <div class="p-2.5 rounded-lg bg-slate-50"><span class="text-slate-500">订单类别：</span>{{ adminOrderDetail.category }}</div>
-        <div class="p-2.5 rounded-lg bg-slate-50">
-          <span class="text-slate-500">订单状态：</span>
-          <span class="px-2 py-0.5 rounded text-xs" :class="adminOrderDetail.status === '待发卡，请联系对接人' ? 'bg-amber-100 text-amber-800 font-medium' : 'bg-indigo-50 text-indigo-700'">{{ adminOrderDetail.status }}</span>
-        </div>
-        <div class="p-2.5 rounded-lg bg-slate-50"><span class="text-slate-500">航空公司：</span>{{ adminOrderDetail.airline || '未填写' }}</div>
-        <div class="p-2.5 rounded-lg bg-slate-50"><span class="text-slate-500">起飞日期：</span>{{ adminOrderDetail.departure_date || '未填写' }}</div>
-        <div class="p-2.5 rounded-lg bg-slate-50"><span class="text-slate-500">起飞地点：</span>{{ adminOrderDetail.departure_location || '未填写' }}</div>
-        <div class="p-2.5 rounded-lg bg-slate-50"><span class="text-slate-500">降落地点：</span>{{ adminOrderDetail.arrival_location || '未填写' }}</div>
-        <div class="p-2.5 rounded-lg bg-slate-50 sm:col-span-2"><span class="text-slate-500">常旅客卡号：</span><span class="font-mono">{{ adminOrderDetail.frequent_flyer_no || '未填写' }}</span></div>
-        <div class="p-2.5 rounded-lg bg-slate-50"><span class="text-slate-500">创建时间：</span><span class="text-xs font-mono">{{ (adminOrderDetail.created_at || '').slice(0,19).replace('T',' ') }}</span></div>
-        <div class="p-2.5 rounded-lg bg-slate-50"><span class="text-slate-500">更新时间：</span><span class="text-xs font-mono">{{ (adminOrderDetail.updated_at || '').slice(0,19).replace('T',' ') }}</span></div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm">
+        <div class="p-3 rounded-xl bg-[#f6f7f5]"><span class="text-[#76838c]">归属客户ID：</span><span class="tabular">#{{ adminOrderDetail.account_id }}</span></div>
+        <div class="p-3 rounded-xl bg-[#f6f7f5]"><span class="text-[#76838c]">创建人ID：</span><span class="tabular">#{{ adminOrderDetail.created_by_id }}</span></div>
+        <div class="p-3 rounded-xl bg-[#f6f7f5]"><span class="text-[#76838c]">First Name：</span>{{ adminOrderDetail.first_name }}</div>
+        <div class="p-3 rounded-xl bg-[#f6f7f5]"><span class="text-[#76838c]">Last Name：</span>{{ adminOrderDetail.last_name }}</div>
+        <div class="p-3 rounded-xl bg-[#f6f7f5]"><span class="text-[#76838c]">订单类别：</span>{{ adminOrderDetail.category }}</div>
+        <div class="p-3 rounded-xl bg-[#f6f7f5]"><span class="text-[#76838c]">订单状态：</span><span :class="statusCls(adminOrderDetail.status)">{{ adminOrderDetail.status }}</span></div>
+        <div class="p-3 rounded-xl bg-[#f6f7f5]"><span class="text-[#76838c]">航空公司：</span>{{ adminOrderDetail.airline || '未填写' }}</div>
+        <div class="p-3 rounded-xl bg-[#f6f7f5]"><span class="text-[#76838c]">起飞日期：</span><span class="tabular">{{ adminOrderDetail.departure_date || '未填写' }}</span></div>
+        <div class="p-3 rounded-xl bg-[#f6f7f5]"><span class="text-[#76838c]">起飞地点：</span>{{ adminOrderDetail.departure_location || '未填写' }}</div>
+        <div class="p-3 rounded-xl bg-[#f6f7f5]"><span class="text-[#76838c]">降落地点：</span>{{ adminOrderDetail.arrival_location || '未填写' }}</div>
+        <div class="p-3 rounded-xl bg-[#f6f7f5] sm:col-span-2"><span class="text-[#76838c]">常旅客卡号：</span><span class="font-mono tabular">{{ adminOrderDetail.frequent_flyer_no || '未填写' }}</span></div>
+        <div class="p-3 rounded-xl bg-[#f6f7f5]"><span class="text-[#76838c]">创建时间：</span><span class="text-xs font-mono tabular">{{ (adminOrderDetail.created_at || '').slice(0,19).replace('T',' ') }}</span></div>
+        <div class="p-3 rounded-xl bg-[#f6f7f5]"><span class="text-[#76838c]">更新时间：</span><span class="text-xs font-mono tabular">{{ (adminOrderDetail.updated_at || '').slice(0,19).replace('T',' ') }}</span></div>
       </div>
-      <div class="space-y-2 border-t pt-3">
+      <div class="space-y-2 border-t border-[#eef1f3] pt-3">
         <div class="flex items-center justify-between text-sm">
-          <span class="font-semibold text-slate-800">行程单 / 机票截图（附件）</span>
-          <a v-if="adminOrderDetail.attachment_path" :href="adminOrderDetail.attachment_path" target="_blank" class="text-indigo-600 hover:underline text-xs font-medium">在新窗口打开原图</a>
+          <span class="font-semibold text-[#12191e]">行程单 / 机票截图（附件）</span>
+          <a v-if="adminOrderDetail.attachment_path" :href="adminOrderDetail.attachment_path" target="_blank" class="text-brand hover:underline text-xs font-medium">在新窗口打开原图</a>
         </div>
-        <div v-if="adminOrderDetail.attachment_path" class="rounded-xl border bg-slate-50 p-2 flex justify-center">
+        <div v-if="adminOrderDetail.attachment_path" class="rounded-xl border border-[#e2e6ea] bg-[#f6f7f5] p-2 flex justify-center">
           <img :src="adminOrderDetail.attachment_path" alt="订单附件" class="max-h-80 rounded-lg object-contain" />
         </div>
-        <div v-else class="text-sm text-slate-400 bg-slate-50 rounded-lg p-3 text-center">客户暂未上传附件</div>
+        <div v-else class="text-sm text-[#76838c] bg-[#f6f7f5] rounded-xl p-4 text-center">客户暂未上传附件</div>
       </div>
-      <div class="flex justify-end pt-2">
-        <button @click="adminOrderDetail = null" class="bg-slate-800 hover:bg-slate-700 text-white px-4 py-2 rounded-lg text-sm">关闭</button>
+      <div class="flex justify-end pt-1">
+        <button @click="adminOrderDetail = null" class="btn btn-dark w-full sm:w-auto">关闭</button>
       </div>
     </div>
   </div>
 
   <!-- 客户登录强制公告弹窗 -->
-  <div v-if="pendingAnnouncements.length" class="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50">
-    <div class="bg-white max-w-lg w-full rounded-2xl p-6 shadow-2xl space-y-4">
-      <div class="text-lg font-bold text-slate-900">重要公告：{{ pendingAnnouncements[0].title }}</div>
-      <div class="text-sm text-slate-600 whitespace-pre-wrap leading-relaxed">{{ pendingAnnouncements[0].content }}</div>
-      <button @click="ackAnnouncement(pendingAnnouncements[0].id)" class="w-full bg-indigo-600 text-white py-2.5 rounded-lg font-medium hover:bg-indigo-700">
-        我已阅读并确认
-      </button>
+  <div v-if="pendingAnnouncements.length" class="fixed inset-0 bg-[#12191e]/50 flex items-center justify-center p-4 z-50">
+    <div class="bg-white max-w-lg w-full rounded-2xl p-6 shadow-xl space-y-4">
+      <div class="text-lg font-semibold text-[#12191e]">重要公告：{{ pendingAnnouncements[0].title }}</div>
+      <div class="text-sm text-[#4d5a63] whitespace-pre-wrap leading-relaxed">{{ pendingAnnouncements[0].content }}</div>
+      <button @click="ackAnnouncement(pendingAnnouncements[0].id)" class="btn btn-primary w-full">我已阅读并确认</button>
     </div>
   </div>
 </div>
@@ -728,7 +1326,18 @@ createApp({
   },
   methods: {
     navCls(t) {
-      return `w-full text-left px-3 py-2 rounded-lg transition ${this.tab===t ? 'bg-indigo-600 text-white' : 'hover:bg-slate-800'}`;
+      return `nav-item ${this.tab===t ? 'nav-item-active' : ''}`;
+    },
+    mobileNavCls(t) {
+      return `mobile-tab ${this.tab===t ? 'mobile-tab-active' : ''}`;
+    },
+    statusCls(status) {
+      if (status === '待发卡，请联系对接人') return 'badge badge-warn';
+      if (status === '售后中' || status === '待审核') return 'badge badge-warn';
+      if (status === '已出行' || status === '售后完成' || status === '已通过') return 'badge badge-success';
+      if (status === '已驳回') return 'badge badge-danger';
+      if (status === '填写中' || status === '待完善信息') return 'badge badge-muted';
+      return 'badge badge-accent';
     },
     async api(path, options = {}) {
       const headers = options.headers || {};
