@@ -1420,6 +1420,32 @@ def get_audit_logs(user: User = Depends(get_current_user), db: Session = Depends
     ]
 
 
+def serialize_balance_log(b: BalanceLog):
+    return {
+        "id": b.id,
+        "account_id": b.account_id,
+        "change_amount": round(float(b.change_amount or 0.0), 2),
+        "balance_after": round(float(b.balance_after or 0.0), 2),
+        "reason": b.reason or "",
+        "ref_ticket_id": b.ref_ticket_id,
+        "created_at": b.created_at.isoformat() if b.created_at else "",
+    }
+
+
+@app.get("/api/account/balance-logs")
+def get_account_balance_logs(
+    keyword: Optional[str] = Query(default=None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    acc_id = get_account_id(user)
+    q = db.query(BalanceLog).filter(BalanceLog.account_id == acc_id)
+    if keyword and keyword.strip():
+        q = q.filter(BalanceLog.reason.contains(keyword.strip()))
+    logs = q.order_by(BalanceLog.created_at.desc(), BalanceLog.id.desc()).limit(200).all()
+    return [serialize_balance_log(b) for b in logs]
+
+
 # ==================== 路由：管理员专用 ====================
 @app.get("/api/admin/customers")
 def admin_list_customers(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
@@ -1531,6 +1557,23 @@ def admin_adjust_balance(cid: int, req: AdminBalanceAdjustReq, admin: User = Dep
     db.commit()
     log_audit(db, admin, "调整客户余额", f"客户 {c.username} 余额变动 {delta:+.2f}，变动后 ¥{c.balance:.2f}（{reason}）")
     return {"message": "客户余额已调整", "balance": c.balance}
+
+
+@app.get("/api/admin/customers/{cid}/balance-logs")
+def admin_customer_balance_logs(
+    cid: int,
+    keyword: Optional[str] = Query(default=None),
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    c = db.query(User).filter_by(id=cid, role="customer").first()
+    if not c:
+        raise HTTPException(status_code=404, detail="客户不存在")
+    q = db.query(BalanceLog).filter(BalanceLog.account_id == cid)
+    if keyword and keyword.strip():
+        q = q.filter(BalanceLog.reason.contains(keyword.strip()))
+    logs = q.order_by(BalanceLog.created_at.desc(), BalanceLog.id.desc()).limit(200).all()
+    return [serialize_balance_log(b) for b in logs]
 
 
 @app.delete("/api/admin/customers/{cid}")

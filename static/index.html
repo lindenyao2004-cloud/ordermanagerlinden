@@ -984,6 +984,56 @@
             </div>
           </div>
 
+          <div class="panel overflow-hidden">
+            <div class="px-4 py-3.5 md:px-5 border-b border-[#eef1f3] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+              <div>
+                <h2 class="font-semibold text-[15px]">余额流水</h2>
+                <p class="text-xs text-[#76838c] mt-0.5">查询下单扣款、售后退款及余额调整记录</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <input v-model="balanceLogKeyword" @keyup.enter="loadBalanceLogs" placeholder="搜索原因/单号" class="field !py-1.5 text-sm sm:w-44" />
+                <button @click="loadBalanceLogs" class="btn btn-dark btn-sm shrink-0">查询</button>
+              </div>
+            </div>
+            <div v-if="!balanceLogs.length" class="px-5 py-8 text-center text-sm text-[#76838c]">暂无余额流水记录</div>
+            <template v-else>
+              <div class="md:hidden divide-y divide-[#eef1f3]">
+                <div v-for="b in balanceLogs" :key="`mbl-${b.id}`" class="p-4 space-y-1 text-sm">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="font-semibold tabular" :class="b.change_amount >= 0 ? 'text-[#166534]' : 'text-[#b42318]'">
+                      {{ b.change_amount >= 0 ? '+' : '' }}¥{{ b.change_amount }}
+                    </span>
+                    <span class="text-xs tabular text-[#55626b]">变动后 ¥{{ b.balance_after }}</span>
+                  </div>
+                  <div class="text-xs text-[#12191e]">{{ b.reason || '-' }}</div>
+                  <div class="text-[11px] tabular text-[#76838c]">{{ (b.created_at || '').slice(0,19).replace('T',' ') }}</div>
+                </div>
+              </div>
+              <div class="hidden md:block overflow-x-auto">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>时间</th>
+                      <th>变动金额</th>
+                      <th>变动后余额</th>
+                      <th>原因 / 备注</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="b in balanceLogs" :key="b.id">
+                      <td class="text-xs tabular text-[#76838c] whitespace-nowrap">{{ (b.created_at || '').slice(0,19).replace('T',' ') }}</td>
+                      <td class="font-semibold tabular whitespace-nowrap" :class="b.change_amount >= 0 ? 'text-[#166534]' : 'text-[#b42318]'">
+                        {{ b.change_amount >= 0 ? '+' : '' }}¥{{ b.change_amount }}
+                      </td>
+                      <td class="tabular whitespace-nowrap">¥{{ b.balance_after }}</td>
+                      <td class="text-[#4d5a63]">{{ b.reason || '-' }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </template>
+          </div>
+
           <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <form @submit.prevent="changePassword" class="panel p-4 md:p-6 space-y-3.5">
               <h2 class="font-semibold text-[15px]">修改当前账号密码</h2>
@@ -1363,6 +1413,7 @@
                   </div>
                   <div class="flex flex-wrap gap-2 pt-1">
                     <button @click="openAdjustBalance(c)" class="btn btn-success btn-sm">调整余额</button>
+                    <button @click="openAdminBalanceLogs(c)" class="btn btn-soft btn-sm">余额流水</button>
                     <button @click="startEditCustomer(c)" class="btn btn-soft btn-sm">编辑 / 改密</button>
                     <button @click="deleteCustomer(c)" class="btn btn-sm bg-[#fef3f2] text-[#b42318] border border-[#f7c9c5]">删除</button>
                   </div>
@@ -1392,6 +1443,7 @@
                       </td>
                       <td class="space-x-2.5 whitespace-nowrap">
                         <button @click="openAdjustBalance(c)" class="text-[#166534] hover:underline text-xs font-medium">调整余额</button>
+                        <button @click="openAdminBalanceLogs(c)" class="text-[#12191e] hover:underline text-xs font-medium">余额流水</button>
                         <button @click="startEditCustomer(c)" class="text-brand hover:underline text-xs font-medium">编辑 / 改密</button>
                         <button @click="deleteCustomer(c)" class="text-[#b42318] hover:underline text-xs font-medium">删除</button>
                       </td>
@@ -1573,6 +1625,63 @@
         </button>
       </template>
     </nav>
+  </div>
+
+  <!-- 管理员：客户余额流水弹窗 -->
+  <div v-if="balanceLogCust" class="fixed inset-0 bg-[#12191e]/50 flex items-end sm:items-center justify-center p-0 sm:p-4 z-50" @click.self="balanceLogCust = null">
+    <div class="bg-white max-w-3xl w-full rounded-t-2xl sm:rounded-2xl p-5 sm:p-6 shadow-xl space-y-4 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-[#eef1f3] pb-3">
+        <div>
+          <h3 class="text-lg font-semibold text-[#12191e]">客户余额流水</h3>
+          <div class="text-xs text-[#76838c] mt-0.5">{{ balanceLogCust.display_name || balanceLogCust.username }} ({{ balanceLogCust.username }}) · 当前余额 <span class="text-[#166534] font-semibold tabular">¥{{ balanceLogCust.balance }}</span></div>
+        </div>
+        <button @click="balanceLogCust = null" class="text-[#76838c] hover:text-[#12191e] text-2xl leading-none px-1">×</button>
+      </div>
+      <div class="flex items-center gap-2">
+        <input v-model="adminBalanceLogKeyword" @keyup.enter="loadAdminBalanceLogs" placeholder="搜索原因/单号/备注" class="field flex-1" />
+        <button @click="loadAdminBalanceLogs" class="btn btn-dark btn-sm shrink-0 min-h-[42px]">查询</button>
+      </div>
+      <div v-if="!adminBalanceLogs.length" class="py-10 text-center text-sm text-[#76838c] border border-dashed border-[#cdd4da] rounded-xl">暂无余额流水记录</div>
+      <template v-else>
+        <div class="md:hidden divide-y divide-[#eef1f3] border border-[#eef1f3] rounded-xl">
+          <div v-for="b in adminBalanceLogs" :key="`mabl-${b.id}`" class="p-3.5 space-y-1 text-sm">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold tabular" :class="b.change_amount >= 0 ? 'text-[#166534]' : 'text-[#b42318]'">
+                {{ b.change_amount >= 0 ? '+' : '' }}¥{{ b.change_amount }}
+              </span>
+              <span class="text-xs tabular text-[#55626b]">变动后 ¥{{ b.balance_after }}</span>
+            </div>
+            <div class="text-xs text-[#12191e]">{{ b.reason || '-' }}</div>
+            <div class="text-[11px] tabular text-[#76838c]">{{ (b.created_at || '').slice(0,19).replace('T',' ') }}</div>
+          </div>
+        </div>
+        <div class="hidden md:block overflow-x-auto border border-[#eef1f3] rounded-xl">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>变动金额</th>
+                <th>变动后余额</th>
+                <th>原因 / 备注</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="b in adminBalanceLogs" :key="b.id">
+                <td class="text-xs tabular text-[#76838c] whitespace-nowrap">{{ (b.created_at || '').slice(0,19).replace('T',' ') }}</td>
+                <td class="font-semibold tabular whitespace-nowrap" :class="b.change_amount >= 0 ? 'text-[#166534]' : 'text-[#b42318]'">
+                  {{ b.change_amount >= 0 ? '+' : '' }}¥{{ b.change_amount }}
+                </td>
+                <td class="tabular whitespace-nowrap">¥{{ b.balance_after }}</td>
+                <td class="text-[#4d5a63]">{{ b.reason || '-' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+      <div class="flex justify-end">
+        <button @click="balanceLogCust = null" class="btn btn-dark">关闭</button>
+      </div>
+    </div>
   </div>
 
   <!-- 归档订单：全部详情弹窗（只读） -->
@@ -1839,6 +1948,11 @@ createApp({
       ],
       adjustCust: null,
       adjustForm: { amount: 0, reason: '' },
+      balanceLogs: [],
+      balanceLogKeyword: '',
+      balanceLogCust: null,
+      adminBalanceLogs: [],
+      adminBalanceLogKeyword: '',
       loginForm: { username: '', password: '' },
       dashboard: { orders_7d: 0, orders_30d: 0, incomplete_count: 0, max_incomplete_orders: 3, tier_level: '', contact_person: '', balance: 0, prices: { '蓝宝石': 0, '绿宝石': 0 }, upcoming_flights: [], pending_items: [], recent_tickets: [] },
       orders: [], allOrders: [], archivedOrders: [], archivedOrderDetail: null, showOrderForm: false,
@@ -2282,7 +2396,7 @@ createApp({
         this.orderForm = { first_name: '', last_name: '', category: '蓝宝石', departure_date: '', departure_location: '', arrival_location: '', airline: '', file: null };
         this.orderFileMeta = '';
         if (this.$refs.orderFileInput) this.$refs.orderFileInput.value = '';
-        await Promise.all([this.loadOrders(), this.loadAllOrders(), this.loadDashboard()]);
+        await Promise.all([this.loadOrders(), this.loadAllOrders(), this.loadDashboard(), this.loadBalanceLogs()]);
       } catch (e) { this.errorMsg = e.message; }
     },
     async loadTickets() {
@@ -2311,7 +2425,28 @@ createApp({
       } catch (e) { this.errorMsg = e.message; }
     },
     async loadAccountData() {
-      this.subaccounts = await this.api('/api/account/subaccounts');
+      const [subs] = await Promise.all([
+        this.api('/api/account/subaccounts'),
+        this.loadBalanceLogs()
+      ]);
+      this.subaccounts = subs;
+    },
+    async loadBalanceLogs() {
+      const qs = new URLSearchParams();
+      if (this.balanceLogKeyword && this.balanceLogKeyword.trim()) qs.set('keyword', this.balanceLogKeyword.trim());
+      this.balanceLogs = await this.api(`/api/account/balance-logs?${qs.toString()}`);
+    },
+    async openAdminBalanceLogs(c) {
+      this.balanceLogCust = c;
+      this.adminBalanceLogKeyword = '';
+      this.adminBalanceLogs = [];
+      await this.loadAdminBalanceLogs();
+    },
+    async loadAdminBalanceLogs() {
+      if (!this.balanceLogCust) return;
+      const qs = new URLSearchParams();
+      if (this.adminBalanceLogKeyword && this.adminBalanceLogKeyword.trim()) qs.set('keyword', this.adminBalanceLogKeyword.trim());
+      this.adminBalanceLogs = await this.api(`/api/admin/customers/${this.balanceLogCust.id}/balance-logs?${qs.toString()}`);
     },
     async loadAdminAuditLogs() {
       const qs = new URLSearchParams();
