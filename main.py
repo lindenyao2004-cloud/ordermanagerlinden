@@ -102,6 +102,7 @@ CUSTOMER_EDITABLE_FIELDS = [
     "arrival_location",
     "airline",
     "note",
+    "attachment",
 ]
 
 ORDER_FIELD_LABELS = {
@@ -113,6 +114,7 @@ ORDER_FIELD_LABELS = {
     "arrival_location": "降落地点",
     "airline": "航空公司",
     "note": "备注",
+    "attachment": "行程单/机票截图",
 }
 
 
@@ -619,7 +621,7 @@ async def request_cooldown_middleware(request: Request, call_next):
     now = time.monotonic()
     last_ts = _cooldown_store.get(bucket)
     if last_ts is not None and (now - last_ts) < cooldown_sec:
-        return JSONResponse(status_code=429, content={"detail": "操作太快，请稍后再试"})
+        return JSONResponse(status_code=429, content={"detail": "操作太快，两秒后再试"})
 
     _cooldown_store[bucket] = now
     if len(_cooldown_store) > 2000:
@@ -1383,6 +1385,8 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
     if user.role != "admin":
         locked_attempts = []
         for field in CUSTOMER_EDITABLE_FIELDS:
+            if field == "attachment":
+                continue
             val = getattr(req, field)
             if val is not None:
                 new_val = val.strip()
@@ -1403,7 +1407,7 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
             )
 
     for field in CUSTOMER_EDITABLE_FIELDS:
-        if field == "note":
+        if field in ("note", "attachment"):
             continue
         val = getattr(req, field)
         if val is not None:
@@ -1488,6 +1492,42 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
     db.refresh(o)
     change_summary = f"（{'; '.join(changed_labels)}）" if changed_labels else ""
     log_audit(db, user, "更新订单", f"更新订单 {o.order_no}{change_summary}，当前状态: {o.status}", request=request)
+    return serialize_order(o, is_admin=(user.role == "admin"))
+
+
+@app.post("/api/orders/{order_id}/attachment")
+def upload_order_attachment(
+    order_id: int,
+    request: Request,
+    attachment: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    o = db.query(Order).filter_by(id=order_id).first()
+    if not o:
+        raise HTTPException(status_code=404, detail="订单不存在")
+    if user.role != "admin":
+        if o.account_id != get_account_id(user):
+            record_security_alert(db, user, f"POST /api/orders/{order_id}/attachment", f"用户 [{user.username}] 越权尝试上传订单 #{order_id} 附件", request=request)
+            raise HTTPException(status_code=403, detail="无权修改该订单附件，此行为已被记录并上报管理员")
+        if from_json(o.extra_data).get("is_hidden"):
+            raise HTTPException(status_code=404, detail="订单不存在")
+        allowed_fields = set(get_order_editable_fields(o))
+        if "attachment" not in allowed_fields:
+            record_security_alert(db, user, f"POST /api/orders/{order_id}/attachment", f"用户 [{user.username}] 尝试上传/修改订单 {o.order_no} 已锁定的行程单/机票截图", request=request)
+            raise HTTPException(status_code=403, detail="管理员已限制本订单上传/修改行程单/机票截图，如需修改请联系营销专管员")
+
+    if not attachment or not attachment.filename:
+        raise HTTPException(status_code=400, detail="请选择需要上传的图片文件")
+
+    o.attachment_path = save_upload_file(attachment, db)
+    if o.status not in ("售后中", "售后完成"):
+        auto_status = compute_auto_flight_status(o)
+        if auto_status:
+            o.status = auto_status
+    db.commit()
+    db.refresh(o)
+    log_audit(db, user, "更新订单附件", f"上传/更新订单 {o.order_no} 行程单/机票截图，当前状态: {o.status}", request=request)
     return serialize_order(o, is_admin=(user.role == "admin"))
 
 

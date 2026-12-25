@@ -230,6 +230,16 @@
     .safe-main-pb { padding-bottom: calc(6.5rem + env(safe-area-inset-bottom, 0px)) !important; }
     @media (min-width: 768px) { .safe-main-pb { padding-bottom: 2.5rem !important; } }
 
+    .toast-fade-enter-active,
+    .toast-fade-leave-active {
+      transition: opacity 0.45s ease, transform 0.45s ease;
+    }
+    .toast-fade-enter-from,
+    .toast-fade-leave-to {
+      opacity: 0;
+      transform: translateY(-6px);
+    }
+
     [v-cloak] { display: none; }
   </style>
 </head>
@@ -264,7 +274,9 @@
             </svg>
             <span>登录中，正在加载数据...</span>
           </div>
-          <div v-if="errorMsg" class="text-sm text-[#b42318] bg-[#fef3f2] border border-[#f7c9c5] px-3 py-2.5 rounded-lg">{{ errorMsg }}</div>
+          <transition name="toast-fade">
+            <div v-if="errorMsg" class="text-sm text-[#b42318] bg-[#fef3f2] border border-[#f7c9c5] px-3 py-2.5 rounded-lg">{{ errorMsg }}</div>
+          </transition>
           <button :disabled="loginLoading" class="btn btn-primary w-full">
             {{ loginLoading ? '登录中...' : '登录' }}
           </button>
@@ -406,14 +418,18 @@
           </div>
         </div>
 
-        <div v-if="notice" class="rounded-xl bg-[#ecfdf3] border border-[#b7ebd0] px-4 py-3 text-[#166534] text-sm flex items-center justify-between gap-3">
-          <span class="font-medium">{{ notice }}</span>
-          <button @click="notice=''" class="text-[#166534]/70 hover:text-[#166534] text-lg leading-none px-1">×</button>
-        </div>
-        <div v-if="errorMsg" class="rounded-xl bg-[#fef3f2] border border-[#f7c9c5] px-4 py-3 text-[#b42318] text-sm flex items-center justify-between gap-3">
-          <span>{{ errorMsg }}</span>
-          <button @click="errorMsg=''" class="text-[#b42318]/70 hover:text-[#b42318] text-lg leading-none px-1">×</button>
-        </div>
+        <transition name="toast-fade">
+          <div v-if="notice" class="rounded-xl bg-[#ecfdf3] border border-[#b7ebd0] px-4 py-3 text-[#166534] text-sm flex items-center justify-between gap-3">
+            <span class="font-medium">{{ notice }}</span>
+            <button @click="notice=''" class="text-[#166534]/70 hover:text-[#166534] text-lg leading-none px-1">×</button>
+          </div>
+        </transition>
+        <transition name="toast-fade">
+          <div v-if="errorMsg" class="rounded-xl bg-[#fef3f2] border border-[#f7c9c5] px-4 py-3 text-[#b42318] text-sm flex items-center justify-between gap-3">
+            <span>{{ errorMsg }}</span>
+            <button @click="errorMsg=''" class="text-[#b42318]/70 hover:text-[#b42318] text-lg leading-none px-1">×</button>
+          </div>
+        </transition>
 
         <!-- ==================== 客户：网站主页 ==================== -->
         <section v-if="tab==='dashboard'" class="space-y-5">
@@ -2108,9 +2124,15 @@
           <div>更新时间：{{ (adminOrderDetail.updated_at || '').slice(0,19).replace('T',' ') }}</div>
         </div>
         <div class="space-y-2 border-t border-[#eef1f3] pt-3">
-          <div class="flex items-center justify-between text-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span class="font-semibold text-[#12191e]">行程单 / 机票截图（附件）</span>
-            <a v-if="adminOrderDetail.attachment_path" :href="adminOrderDetail.attachment_path" target="_blank" class="text-brand hover:underline text-xs font-medium">在新窗口打开原图</a>
+            <div class="flex items-center gap-3">
+              <a v-if="adminOrderDetail.attachment_path" :href="adminOrderDetail.attachment_path" target="_blank" class="text-brand hover:underline text-xs font-medium">在新窗口打开原图</a>
+              <label class="btn btn-soft btn-sm cursor-pointer" :class="uploadState.active ? 'opacity-60 pointer-events-none' : ''">
+                <span>{{ adminOrderDetail.attachment_path ? '更换截图' : '上传截图' }}</span>
+                <input type="file" accept="image/*" class="hidden" @change="e => uploadOrderAttachmentLater(adminOrderDetail, e)" :disabled="uploadState.active" />
+              </label>
+            </div>
           </div>
           <div v-if="adminOrderDetail.attachment_path" class="rounded-xl border border-[#e2e6ea] bg-[#f6f7f5] p-2 flex justify-center">
             <img :src="adminOrderDetail.attachment_path" alt="订单附件" class="max-h-72 rounded-lg object-contain" />
@@ -2188,6 +2210,24 @@
             </label>
             <textarea v-model="customerOrderEdit.note" :disabled="!canCustomerEditField('note')" rows="2" placeholder="填写订单备注" class="field"></textarea>
           </div>
+          <div class="sm:col-span-2 space-y-2 border-t border-[#eef1f3] pt-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <label class="text-xs text-[#55626b] font-medium">
+                行程单 / 机票截图
+                <span v-if="!canCustomerEditField('attachment')" class="text-[#9a5b13]">（已锁定）</span>
+              </label>
+              <a v-if="customerOrderEdit.attachment_path" :href="customerOrderEdit.attachment_path" target="_blank" class="text-brand hover:underline text-xs font-medium">查看已上传截图</a>
+            </div>
+            <div v-if="customerOrderEdit.attachment_path" class="rounded-xl border border-[#e2e6ea] bg-[#f6f7f5] p-2 flex justify-center">
+              <img :src="customerOrderEdit.attachment_path" alt="行程单/机票截图" class="max-h-48 rounded-lg object-contain" />
+            </div>
+            <label v-if="canCustomerEditField('attachment')" class="dropzone flex items-center justify-center gap-2 px-3 py-3 cursor-pointer text-xs text-brand font-medium" :class="uploadState.active ? 'opacity-60 pointer-events-none' : ''">
+              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M12 4v12m0-12l-4 4m4-4l4 4"/></svg>
+              <span>{{ customerOrderEdit.attachment_path ? '重新上传行程单/机票截图（自动压缩）' : '后补上传行程单/机票截图（自动压缩）' }}</span>
+              <input type="file" accept="image/*" class="hidden" @change="e => uploadOrderAttachmentLater(customerOrderEdit, e)" :disabled="uploadState.active" />
+            </label>
+            <div v-else-if="!customerOrderEdit.attachment_path" class="text-xs text-[#76838c] bg-[#f6f7f5] rounded-lg px-3 py-2">未上传（管理员已锁定上传权限）</div>
+          </div>
         </div>
         <div class="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-1">
           <button type="button" @click="customerOrderEdit = null" class="btn btn-soft w-full sm:w-auto">关闭</button>
@@ -2259,7 +2299,8 @@ createApp({
         { key: 'departure_location', label: '起飞地点' },
         { key: 'arrival_location', label: '降落地点' },
         { key: 'airline', label: '航空公司' },
-        { key: 'note', label: '备注' }
+        { key: 'note', label: '备注' },
+        { key: 'attachment', label: '行程单/机票截图' }
       ],
       adjustCust: null,
       adjustForm: { amount: 0, reason: '' },
@@ -2335,6 +2376,18 @@ createApp({
       if (this.token && this.user && !this._bootstrapping) {
         this.refreshTab(newTab);
       }
+    },
+    errorMsg(val) {
+      if (this._errorTimer) { clearTimeout(this._errorTimer); this._errorTimer = null; }
+      if (val) {
+        this._errorTimer = setTimeout(() => { this.errorMsg = ''; }, 2000);
+      }
+    },
+    notice(val) {
+      if (this._noticeTimer) { clearTimeout(this._noticeTimer); this._noticeTimer = null; }
+      if (val) {
+        this._noticeTimer = setTimeout(() => { this.notice = ''; }, 2000);
+      }
     }
   },
   async mounted() {
@@ -2404,8 +2457,8 @@ createApp({
       const now = Date.now();
       const last = this._cooldownMap[key] || 0;
       if (now - last < cooldownMs) {
-        this.errorMsg = '操作太快，请稍后再试';
-        const err = new Error('操作太快，请稍后再试');
+        this.errorMsg = '操作太快，两秒后再试';
+        const err = new Error('操作太快，两秒后再试');
         err.status = 429;
         return err;
       }
@@ -2435,7 +2488,7 @@ createApp({
         const res = await fetch(path, { ...options, headers });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          const msg = res.status === 429 ? (data.detail || '操作太快，请稍后再试') : (data.detail || '请求失败');
+          const msg = res.status === 429 ? (data.detail || '操作太快，两秒后再试') : (data.detail || '请求失败');
           if (res.status === 429) this.errorMsg = msg;
           const err = new Error(msg);
           err.status = res.status;
@@ -3124,11 +3177,39 @@ createApp({
       if (!this.customerOrderEdit || !Array.isArray(this.customerOrderEdit.editable_fields)) return false;
       return this.customerOrderEdit.editable_fields.includes(key);
     },
+    async uploadOrderAttachmentLater(target, event) {
+      const file = event && event.target && event.target.files ? event.target.files[0] : null;
+      if (event && event.target) event.target.value = '';
+      if (!file || !target || !target.id) return;
+      this.errorMsg = '';
+      this.notice = '';
+      try {
+        let uploadFile = file;
+        if ((file.type || '').startsWith('image/')) {
+          try {
+            uploadFile = await this.compressImage(file);
+          } catch (e) {}
+        }
+        const fd = new FormData();
+        fd.append('attachment', uploadFile);
+        const updated = await this.apiUpload(`/api/orders/${target.id}/attachment`, fd, '正在上传行程单/机票截图');
+        if (updated && updated.attachment_path !== undefined) {
+          target.attachment_path = updated.attachment_path;
+          target.status = updated.status || target.status;
+        }
+        this.notice = '行程单/机票截图已上传更新';
+        this.clearGetCooldowns();
+        await this.refreshTab(this.tab);
+      } catch (e) {
+        this.errorMsg = e.message || '上传失败';
+      }
+    },
     async saveCustomerOrderEdit() {
       if (!this.customerOrderEdit || !this.customerOrderEdit.editable_fields.length) return;
       const d = this.customerOrderEdit;
       const payload = {};
       d.editable_fields.forEach(k => {
+        if (k === 'attachment') return;
         payload[k] = d[k] !== undefined && d[k] !== null ? String(d[k]) : '';
       });
       await this.runWithUploadStatus('正在保存订单修改...', async () => {
