@@ -1394,7 +1394,7 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
     if user.role != "admin":
         if o.account_id != get_account_id(user):
             record_security_alert(db, user, f"PUT /api/orders/{order_id}", f"用户 [{user.username}] 越权尝试修改订单 #{order_id}", request=request)
-            raise HTTPException(status_code=403, detail="无权修改该订单，此行为已被记录并上报管理员")
+            raise HTTPException(status_code=403, detail="无权修改该订单的某项数据（尝试修改了但是没权的）")
         if from_json(o.extra_data).get("is_hidden"):
             raise HTTPException(status_code=404, detail="订单不存在")
 
