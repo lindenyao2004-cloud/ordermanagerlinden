@@ -24,6 +24,7 @@ from sqlalchemy import (
     Text,
     create_engine,
     func,
+    inspect,
     text,
 )
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
@@ -32,18 +33,39 @@ from sqlalchemy.orm import Session, declarative_base, sessionmaker
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_INDEX = os.path.join(BASE_DIR, "static", "index.html")
 IS_VERCEL = bool(os.environ.get("VERCEL"))
+
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(os.path.join(BASE_DIR, ".env.local"), override=False)
+    load_dotenv(os.path.join(BASE_DIR, ".env"), override=False)
+except ImportError:
+    pass
+
 SECRET_KEY = os.environ.get("SECRET_KEY", "oneworld-vercel-secret-key-change-me")
 
+raw_db_url = (os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL") or "").strip()
+if raw_db_url.startswith("postgres://"):
+    raw_db_url = raw_db_url.replace("postgres://", "postgresql://", 1)
+
 if IS_VERCEL:
-    DB_URL = "sqlite:////tmp/app.db"
     UPLOAD_DIR = "/tmp/uploads"
 else:
-    DB_URL = f"sqlite:///{os.path.join(BASE_DIR, 'app.db')}"
     UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
+
+if raw_db_url:
+    DB_URL = raw_db_url
+    engine = create_engine(
+        DB_URL,
+        pool_pre_ping=True,
+        pool_recycle=300,
+    )
+else:
+    DB_URL = "sqlite:////tmp/app.db" if IS_VERCEL else f"sqlite:///{os.path.join(BASE_DIR, 'app.db')}"
+    engine = create_engine(DB_URL, connect_args={"check_same_thread": False})
 
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
-engine = create_engine(DB_URL, connect_args={"check_same_thread": False})
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
@@ -237,9 +259,12 @@ Base.metadata.create_all(bind=engine)
 
 
 def ensure_schema_migrations():
-    with engine.begin() as conn:
-        cols = [row[1] for row in conn.execute(text("PRAGMA table_info(users)")).fetchall()]
-        if "contact_person" not in cols:
+    inspector = inspect(engine)
+    if "users" not in inspector.get_table_names():
+        return
+    cols = {col["name"] for col in inspector.get_columns("users")}
+    if "contact_person" not in cols:
+        with engine.begin() as conn:
             conn.execute(text("ALTER TABLE users ADD COLUMN contact_person VARCHAR(100) DEFAULT ''"))
 
 
