@@ -787,13 +787,16 @@ def customer_dashboard(user: User = Depends(get_current_user), db: Session = Dep
         .order_by(AfterSalesTicket.created_at.desc())
         .all()
     )
-    recent_tickets = (
-        db.query(AfterSalesTicket)
-        .filter(AfterSalesTicket.account_id == acc_id)
-        .order_by(AfterSalesTicket.created_at.desc())
-        .limit(5)
-        .all()
-    )
+    visible_order_map = {o.id: o for o in visible_orders}
+    recent_tickets = [
+        t for t in (
+            db.query(AfterSalesTicket)
+            .filter(AfterSalesTicket.account_id == acc_id)
+            .order_by(AfterSalesTicket.created_at.desc())
+            .all()
+        )
+        if t.order_id in visible_order_map
+    ][:5]
 
     candidate_flights = [
         o for o in visible_orders
@@ -856,12 +859,14 @@ def customer_dashboard(user: User = Depends(get_current_user), db: Session = Dep
             {
                 "id": t.id,
                 "ticket_no": t.ticket_no,
-                "order_id": t.order_id,
+                "order_no": visible_order_map[t.order_id].order_no if t.order_id in visible_order_map else "",
+                "order_name": f"{visible_order_map[t.order_id].first_name} {visible_order_map[t.order_id].last_name}".strip() if t.order_id in visible_order_map else "",
                 "status": t.status,
                 "refund_amount": t.refund_amount,
                 "created_at": t.created_at.isoformat(),
             }
             for t in recent_tickets
+            if t.order_id in visible_order_map
         ],
     }
 

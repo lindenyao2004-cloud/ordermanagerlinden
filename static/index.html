@@ -523,8 +523,8 @@
               <ul v-else class="space-y-2.5 text-sm">
                 <li v-for="t in dashboard.recent_tickets" :key="t.id" class="p-3.5 rounded-xl bg-[#f9fafb] border border-[#eef1f3] flex justify-between items-center gap-3">
                   <div class="min-w-0">
-                    <div class="font-medium tabular truncate">{{ t.ticket_no }} · 订单#{{ t.order_id }}</div>
-                    <div class="text-xs text-[#76838c] mt-0.5 tabular">退款金额：¥{{ t.refund_amount }}</div>
+                    <div class="font-medium tabular truncate">{{ t.ticket_no }}<template v-if="t.order_no"> · {{ t.order_no }}</template></div>
+                    <div class="text-xs text-[#76838c] mt-0.5 tabular"><template v-if="t.order_name">{{ t.order_name }} · </template>退款金额：¥{{ t.refund_amount }}</div>
                   </div>
                   <span :class="statusCls(t.status)" class="shrink-0">{{ t.status }}</span>
                 </li>
@@ -864,7 +864,7 @@
                   <div class="grid grid-cols-1 gap-1 text-xs text-[#4d5a63] bg-[#f6f7f5] rounded-lg px-3 py-2">
                     <div><span class="text-[#76838c]">原订单姓名：</span><span class="font-medium text-[#12191e]">{{ t.order_name || '-' }}</span></div>
                     <div><span class="text-[#76838c]">常旅客卡号：</span><span class="font-mono tabular text-[#12191e]">{{ t.frequent_flyer_no || '未填写' }}</span></div>
-                    <div><span class="text-[#76838c]">关联订单：</span><span class="tabular">{{ t.order_no || `#${t.order_id}` }}</span></div>
+                    <div><span class="text-[#76838c]">关联订单：</span><span class="tabular">{{ t.order_no || '-' }}</span></div>
                   </div>
                   <div class="text-sm text-[#12191e]">{{ t.reason }}</div>
                   <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#55626b]">
@@ -897,7 +897,7 @@
                   <tbody>
                     <tr v-for="t in tickets" :key="t.id">
                       <td class="font-mono text-xs tabular">{{ t.ticket_no }}</td>
-                      <td class="font-mono text-xs tabular text-[#55626b]">{{ t.order_no || `#${t.order_id}` }}</td>
+                      <td class="font-mono text-xs tabular text-[#55626b]">{{ t.order_no || '-' }}</td>
                       <td class="font-medium">{{ t.order_name || '-' }}</td>
                       <td class="font-mono text-xs tabular">{{ t.frequent_flyer_no || '-' }}</td>
                       <td>{{ t.reason }}</td>
