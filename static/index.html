@@ -691,8 +691,11 @@
               <label class="block text-sm font-medium text-[#12191e] mb-1.5">1. 选择订单</label>
               <select v-model="asForm.order_id" required class="field">
                 <option value="">请选择需要售后的订单</option>
-                <option v-for="o in allOrders" :key="o.id" :value="o.id">{{ o.order_no }} - {{ o.first_name }} {{ o.last_name }} ({{ o.status }})</option>
+                <option v-for="o in aftersalesEligibleOrders" :key="o.id" :value="o.id">{{ o.order_no }} - {{ o.first_name }} {{ o.last_name }} ({{ o.status }})</option>
               </select>
+              <p v-if="allOrders.length && !aftersalesEligibleOrders.length" class="mt-1.5 text-xs text-[#9a5b13]">
+                当前没有可申请售后的订单（已在售后中的订单不可重复提起售后）。
+              </p>
             </div>
 
             <div v-if="!selectedAfterSalesOrder" class="rounded-xl bg-[#f9fafb] border border-dashed border-[#cdd4da] p-4 text-sm text-[#55626b]">
@@ -765,9 +768,13 @@
                     <div class="font-mono text-xs tabular font-medium">{{ t.ticket_no }}</div>
                     <span :class="statusCls(t.status)">{{ t.status }}</span>
                   </div>
+                  <div class="grid grid-cols-1 gap-1 text-xs text-[#4d5a63] bg-[#f6f7f5] rounded-lg px-3 py-2">
+                    <div><span class="text-[#76838c]">原订单姓名：</span><span class="font-medium text-[#12191e]">{{ t.order_name || '-' }}</span></div>
+                    <div><span class="text-[#76838c]">常旅客卡号：</span><span class="font-mono tabular text-[#12191e]">{{ t.frequent_flyer_no || '未填写' }}</span></div>
+                    <div><span class="text-[#76838c]">关联订单：</span><span class="tabular">{{ t.order_no || `#${t.order_id}` }}</span></div>
+                  </div>
                   <div class="text-sm text-[#12191e]">{{ t.reason }}</div>
                   <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#55626b]">
-                    <span>关联订单 #{{ t.order_id }}</span>
                     <span class="text-[#166534] font-medium tabular">退回 ¥{{ t.refund_amount }}</span>
                   </div>
                   <div v-if="t.admin_note" class="text-xs text-[#76838c]">管理员备注：{{ t.admin_note }}</div>
@@ -779,7 +786,9 @@
                   <thead>
                     <tr>
                       <th>售后单号</th>
-                      <th>关联订单ID</th>
+                      <th>关联订单</th>
+                      <th>乘客姓名</th>
+                      <th>常旅客卡号</th>
                       <th>原因</th>
                       <th>状态</th>
                       <th>退回储蓄</th>
@@ -789,7 +798,9 @@
                   <tbody>
                     <tr v-for="t in tickets" :key="t.id">
                       <td class="font-mono text-xs tabular">{{ t.ticket_no }}</td>
-                      <td class="tabular">#{{ t.order_id }}</td>
+                      <td class="font-mono text-xs tabular text-[#55626b]">{{ t.order_no || `#${t.order_id}` }}</td>
+                      <td class="font-medium">{{ t.order_name || '-' }}</td>
+                      <td class="font-mono text-xs tabular">{{ t.frequent_flyer_no || '-' }}</td>
                       <td>{{ t.reason }}</td>
                       <td><span :class="statusCls(t.status)">{{ t.status }}</span></td>
                       <td class="text-[#166534] font-medium tabular">¥{{ t.refund_amount }}</td>
@@ -1013,7 +1024,11 @@
                   <span class="font-semibold font-mono tabular">{{ t.ticket_no }}</span>
                   <span :class="statusCls(t.status)">{{ t.status }}</span>
                 </div>
-                <div class="text-xs text-[#76838c] tabular">关联订单 #{{ t.order_id }} · 客户 #{{ t.account_id }} · 已退 ¥{{ t.refund_amount }}</div>
+                <div class="text-xs text-[#76838c] tabular">关联订单 {{ t.order_no || `#${t.order_id}` }} · 客户 #{{ t.account_id }} · 已退 ¥{{ t.refund_amount }}</div>
+                <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#4d5a63]">
+                  <span>乘客姓名：<span class="font-medium text-[#12191e]">{{ t.order_name || '-' }}</span></span>
+                  <span>常旅客卡号：<span class="font-mono tabular text-[#12191e]">{{ t.frequent_flyer_no || '未填写' }}</span></span>
+                </div>
                 <div class="text-[#12191e]">原因：{{ t.reason }}</div>
                 <div v-if="t.attachment_paths && t.attachment_paths.length" class="flex flex-wrap items-center gap-2 pt-0.5">
                   <span class="text-xs text-[#76838c]">售后凭证：</span>
@@ -1422,9 +1437,12 @@ createApp({
     };
   },
   computed: {
+    aftersalesEligibleOrders() {
+      return this.allOrders.filter(o => o.status !== '售后中');
+    },
     selectedAfterSalesOrder() {
       if (!this.asForm.order_id) return null;
-      return this.allOrders.find(o => String(o.id) === String(this.asForm.order_id)) || null;
+      return this.aftersalesEligibleOrders.find(o => String(o.id) === String(this.asForm.order_id)) || null;
     },
     effectiveOrderPrices() {
       const p = (this.dashboard && this.dashboard.prices) || (this.user && this.user.prices);

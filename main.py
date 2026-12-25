@@ -993,11 +993,15 @@ def update_order(order_id: int, req: OrderUpdateReq, user: User = Depends(get_cu
 
 
 # ==================== 路由：售后管理 ====================
-def serialize_ticket(t: AfterSalesTicket):
+def serialize_ticket(t: AfterSalesTicket, order: Optional[Order] = None):
+    order_name = f"{order.first_name} {order.last_name}".strip() if order else ""
     return {
         "id": t.id,
         "ticket_no": t.ticket_no,
         "order_id": t.order_id,
+        "order_no": order.order_no if order else "",
+        "order_name": order_name,
+        "frequent_flyer_no": (order.frequent_flyer_no or "") if order else "",
         "account_id": t.account_id,
         "reason": t.reason,
         "attachment_paths": from_json(t.attachment_paths) if t.attachment_paths.startswith("[") else [],
@@ -1013,7 +1017,12 @@ def list_after_sales(user: User = Depends(get_current_user), db: Session = Depen
     q = db.query(AfterSalesTicket)
     if user.role != "admin":
         q = q.filter(AfterSalesTicket.account_id == get_account_id(user))
-    return [serialize_ticket(t) for t in q.order_by(AfterSalesTicket.created_at.desc()).all()]
+    tickets = q.order_by(AfterSalesTicket.created_at.desc()).all()
+    order_ids = list({t.order_id for t in tickets})
+    orders_map = {}
+    if order_ids:
+        orders_map = {o.id: o for o in db.query(Order).filter(Order.id.in_(order_ids)).all()}
+    return [serialize_ticket(t, orders_map.get(t.order_id)) for t in tickets]
 
 
 @app.post("/api/after-sales")
@@ -1031,6 +1040,12 @@ def create_after_sales(
         record_security_alert(db, user, f"POST /api/after-sales (order {order_id})", f"用户 [{user.username}] 越权为他人订单 #{order_id} 申请售后")
         raise HTTPException(status_code=403, detail="无权对该订单申请售后，已记录告警")
 
+    if order.status == "售后中":
+        raise HTTPException(status_code=400, detail="该订单已在售后中，请勿重复提交售后申请")
+    existing_pending = db.query(AfterSalesTicket).filter_by(order_id=order.id, status="待审核").first()
+    if existing_pending:
+        raise HTTPException(status_code=400, detail="该订单已有待审核的售后工单，请勿重复提交")
+
     paths = [save_upload_file(f, db) for f in files if f and f.filename]
     ticket_no = f"AS{datetime.utcnow().strftime('%Y%m%d%H%M%S')}{secrets.randbelow(900)+100}"
     ticket = AfterSalesTicket(
@@ -1047,7 +1062,7 @@ def create_after_sales(
     db.commit()
     db.refresh(ticket)
     log_audit(db, user, "申请售后", f"为订单 {order.order_no} 提交售后 {ticket.ticket_no}")
-    return serialize_ticket(ticket)
+    return serialize_ticket(ticket, order)
 
 
 # ==================== 路由：子账户与操作审计日志 ====================
