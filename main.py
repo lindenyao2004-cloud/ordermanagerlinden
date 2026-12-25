@@ -24,6 +24,7 @@ from sqlalchemy import (
     Text,
     create_engine,
     func,
+    text,
 )
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
@@ -127,6 +128,7 @@ class User(Base):
     role = Column(String(20), nullable=False, default="customer")  # admin / customer / subaccount
     parent_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     display_name = Column(String(100), default="")
+    contact_person = Column(String(100), default="")
     tier_level = Column(String(50), default="标准会员")
     balance = Column(Float, default=0.0)
     is_active = Column(Boolean, default=True)
@@ -234,6 +236,16 @@ class SecurityAlert(Base):
 Base.metadata.create_all(bind=engine)
 
 
+def ensure_schema_migrations():
+    with engine.begin() as conn:
+        cols = [row[1] for row in conn.execute(text("PRAGMA table_info(users)")).fetchall()]
+        if "contact_person" not in cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN contact_person VARCHAR(100) DEFAULT ''"))
+
+
+ensure_schema_migrations()
+
+
 # ==================== 初始化默认数据 ====================
 def init_seed_data():
     db = SessionLocal()
@@ -249,6 +261,7 @@ def init_seed_data():
                     password_hash=hash_password("demo123"),
                     role="customer",
                     display_name="演示主客户",
+                    contact_person="",
                     tier_level="黄金会员",
                     balance=1500.0,
                 )
@@ -256,7 +269,7 @@ def init_seed_data():
         if not db.query(Announcement).first():
             db.add(
                 Announcement(
-                    title="欢迎使用寰宇一家订单与售后管理系统",
+                    title="欢迎使用 magicfly studio",
                     content="请确保提交的姓名与证件完全一致。待完善信息的订单达到上限后将无法提交新订单，请及时补全信息。",
                     is_active=True,
                     is_mandatory=True,
@@ -344,7 +357,7 @@ def save_upload_file(upload: UploadFile) -> str:
 
 
 # ==================== FastAPI 实例与静态托管 ====================
-app = FastAPI(title="寰宇一家客户订单与售后管理系统", version="1.0.0")
+app = FastAPI(title="magicfly studio", version="1.0.0")
 if os.path.isdir(UPLOAD_DIR):
     app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
 
@@ -358,6 +371,11 @@ class LoginReq(BaseModel):
 class PasswordChangeReq(BaseModel):
     old_password: str
     new_password: str = Field(..., min_length=4)
+
+
+class AccountProfileUpdateReq(BaseModel):
+    display_name: Optional[str] = None
+    contact_person: Optional[str] = None
 
 
 class SubAccountCreateReq(BaseModel):
@@ -399,6 +417,7 @@ class AdminCustomerCreateReq(BaseModel):
     username: str
     password: str = Field(..., min_length=4)
     display_name: str = ""
+    contact_person: str = ""
     tier_level: str = "标准会员"
     balance: float = 0.0
     is_active: bool = True
@@ -407,6 +426,7 @@ class AdminCustomerCreateReq(BaseModel):
 
 class AdminCustomerUpdateReq(BaseModel):
     display_name: Optional[str] = None
+    contact_person: Optional[str] = None
     tier_level: Optional[str] = None
     balance: Optional[float] = None
     is_active: Optional[bool] = None
@@ -439,6 +459,7 @@ def login(req: LoginReq, db: Session = Depends(get_db)):
         raise HTTPException(status_code=401, detail="用户名或密码错误")
     if not user.is_active:
         raise HTTPException(status_code=403, detail="账户已被停用，请联系主账户或管理员")
+    account = db.query(User).filter_by(id=get_account_id(user)).first()
     token = create_signed_token(user.id)
     log_audit(db, user, "登录系统", f"账号 {user.username} 登录成功")
     return {
@@ -448,9 +469,10 @@ def login(req: LoginReq, db: Session = Depends(get_db)):
             "username": user.username,
             "role": user.role,
             "display_name": user.display_name or user.username,
+            "contact_person": (account.contact_person if account else user.contact_person) or "",
             "account_id": get_account_id(user),
-            "tier_level": user.tier_level,
-            "balance": user.balance,
+            "tier_level": account.tier_level if account else user.tier_level,
+            "balance": account.balance if account else user.balance,
         },
     }
 
@@ -468,9 +490,28 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
         "username": user.username,
         "role": user.role,
         "display_name": user.display_name or user.username,
+        "contact_person": (account.contact_person if account else user.contact_person) or "",
         "account_id": get_account_id(user),
         "tier_level": account.tier_level if account else user.tier_level,
         "balance": account.balance if account else user.balance,
+    }
+
+
+@app.put("/api/account/profile")
+def update_account_profile(req: AccountProfileUpdateReq, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.role != "customer":
+        raise HTTPException(status_code=403, detail="仅主账户可修改账户资料")
+    if req.display_name is not None:
+        user.display_name = req.display_name.strip() or user.username
+    if req.contact_person is not None:
+        user.contact_person = req.contact_person.strip()
+    db.commit()
+    db.refresh(user)
+    log_audit(db, user, "更新账户资料", f"更新客户名称/对接人（对接人：{user.contact_person or '未填写'}）")
+    return {
+        "message": "账户资料已更新",
+        "display_name": user.display_name or user.username,
+        "contact_person": user.contact_person or "",
     }
 
 
@@ -490,6 +531,7 @@ def customer_dashboard(user: User = Depends(get_current_user), db: Session = Dep
     acc_id = get_account_id(user)
     account = db.query(User).filter_by(id=acc_id).first()
     now = datetime.utcnow()
+    today_cn = (now + timedelta(hours=8)).date()
     week_ago = now - timedelta(days=7)
     month_ago = now - timedelta(days=30)
 
@@ -512,13 +554,47 @@ def customer_dashboard(user: User = Depends(get_current_user), db: Session = Dep
         .all()
     )
 
+    candidate_flights = (
+        db.query(Order)
+        .filter(
+            Order.account_id == acc_id,
+            Order.departure_date != "",
+            Order.status.notin_(["已出行", "售后完成", "售后中"]),
+        )
+        .all()
+    )
+    upcoming_flights = []
+    for o in candidate_flights:
+        try:
+            dep_date = datetime.strptime(o.departure_date.strip(), "%Y-%m-%d").date()
+        except Exception:
+            continue
+        days_until = (dep_date - today_cn).days
+        if days_until < 0:
+            continue
+        upcoming_flights.append({
+            "id": o.id,
+            "order_no": o.order_no,
+            "first_name": o.first_name,
+            "last_name": o.last_name,
+            "category": o.category,
+            "airline": o.airline,
+            "departure_location": o.departure_location,
+            "arrival_location": o.arrival_location,
+            "departure_date": o.departure_date,
+            "status": o.status,
+            "days_until_flight": days_until,
+            "flight_stage": "即将飞行" if days_until <= 3 else "等待飞行",
+        })
+    upcoming_flights.sort(key=lambda item: (item["departure_date"], item["id"]))
+
     pending_items = []
     for o in incomplete_orders:
         pending_items.append({
             "type": "订单待完善",
             "ref_no": o.order_no,
             "title": f"{o.first_name} {o.last_name} ({o.category})",
-            "desc": "请补全起飞日期、起降地点、航司与机票截图",
+            "desc": "请补全起飞日期、起降地点、航司与行程单/机票截图",
         })
     for t in active_tickets:
         pending_items.append({
@@ -534,7 +610,9 @@ def customer_dashboard(user: User = Depends(get_current_user), db: Session = Dep
         "incomplete_count": len(incomplete_orders),
         "max_incomplete_orders": get_max_incomplete(db),
         "tier_level": account.tier_level if account else "标准会员",
+        "contact_person": (account.contact_person if account else "") or "",
         "balance": round(account.balance if account else 0.0, 2),
+        "upcoming_flights": upcoming_flights,
         "pending_items": pending_items,
         "recent_tickets": [
             {
@@ -837,6 +915,7 @@ def admin_list_customers(admin: User = Depends(require_admin), db: Session = Dep
             "id": c.id,
             "username": c.username,
             "display_name": c.display_name,
+            "contact_person": c.contact_person or "",
             "tier_level": c.tier_level,
             "balance": round(c.balance, 2),
             "is_active": c.is_active,
@@ -858,6 +937,7 @@ def admin_create_customer(req: AdminCustomerCreateReq, admin: User = Depends(req
         password_hash=hash_password(req.password),
         role="customer",
         display_name=req.display_name.strip() or uname,
+        contact_person=req.contact_person.strip(),
         tier_level=req.tier_level.strip() or "标准会员",
         balance=req.balance,
         is_active=req.is_active,
@@ -876,6 +956,8 @@ def admin_update_customer(cid: int, req: AdminCustomerUpdateReq, admin: User = D
         raise HTTPException(status_code=404, detail="客户不存在")
     if req.display_name is not None:
         c.display_name = req.display_name.strip()
+    if req.contact_person is not None:
+        c.contact_person = req.contact_person.strip()
     if req.tier_level is not None:
         c.tier_level = req.tier_level.strip()
     if req.balance is not None:
