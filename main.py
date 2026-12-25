@@ -617,6 +617,10 @@ class AnnouncementCreateReq(BaseModel):
     is_mandatory: bool = True
 
 
+class AdminAnnouncementPinReq(BaseModel):
+    pinned: bool = True
+
+
 class ConfigUpdateReq(BaseModel):
     max_incomplete_orders: Optional[int] = Field(default=None, ge=1, le=100)
     price_sapphire: Optional[float] = Field(default=None, ge=0)
@@ -862,30 +866,59 @@ def customer_dashboard(user: User = Depends(get_current_user), db: Session = Dep
     }
 
 
-# ==================== 路由：强制公告（确认一次即不再弹出，支持撤回） ====================
+# ==================== 路由：强制公告（确认一次即不再弹出，支持置顶与撤回） ====================
+def serialize_announcement(a: Announcement, ack_at: Optional[datetime] = None):
+    ex = from_json(a.extra_data)
+    return {
+        "id": a.id,
+        "title": a.title,
+        "content": a.content,
+        "is_active": a.is_active,
+        "is_mandatory": a.is_mandatory,
+        "is_pinned": bool(ex.get("is_pinned")),
+        "pinned_at": ex.get("pinned_at") or "",
+        "created_at": a.created_at.isoformat() if a.created_at else "",
+        "acknowledged_at": ack_at.isoformat() if ack_at else "",
+    }
+
+
+def _announcement_sort_key(item: Dict[str, Any]):
+    return (1 if item.get("is_pinned") else 0, item.get("pinned_at") or "", item.get("id") or 0)
+
+
 @app.get("/api/announcements/pending")
 def get_pending_announcements(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if user.role == "admin":
         return []
     acked_ids = {r.announcement_id for r in db.query(AnnouncementAck).filter_by(user_id=user.id).all()}
-    anns = db.query(Announcement).filter_by(is_active=True, is_mandatory=True).order_by(Announcement.id.desc()).all()
-    return [
-        {"id": a.id, "title": a.title, "content": a.content, "created_at": a.created_at.isoformat()}
-        for a in anns
-        if a.id not in acked_ids
-    ]
+    anns = db.query(Announcement).filter_by(is_active=True, is_mandatory=True).all()
+    items = [serialize_announcement(a) for a in anns if a.id not in acked_ids]
+    items.sort(key=_announcement_sort_key, reverse=True)
+    return items
+
+
+@app.get("/api/announcements/history")
+def get_announcement_history(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    acks = {r.announcement_id: r.acknowledged_at for r in db.query(AnnouncementAck).filter_by(user_id=user.id).all()}
+    # 撤回后客户账户不显示
+    anns = db.query(Announcement).filter_by(is_active=True).all()
+    items = [serialize_announcement(a, acks.get(a.id)) for a in anns]
+    items.sort(key=_announcement_sort_key, reverse=True)
+    return items
 
 
 @app.post("/api/announcements/{ann_id}/ack")
 def ack_announcement(ann_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    ann = db.query(Announcement).filter_by(id=ann_id).first()
+    ann = db.query(Announcement).filter_by(id=ann_id, is_active=True).first()
     if not ann:
-        raise HTTPException(status_code=404, detail="公告不存在")
+        raise HTTPException(status_code=404, detail="公告不存在或已撤回")
     exists = db.query(AnnouncementAck).filter_by(announcement_id=ann_id, user_id=user.id).first()
     if not exists:
-        db.add(AnnouncementAck(announcement_id=ann_id, user_id=user.id))
+        exists = AnnouncementAck(announcement_id=ann_id, user_id=user.id)
+        db.add(exists)
         db.commit()
-    return {"message": "已确认阅读公告"}
+        db.refresh(exists)
+    return {"message": "已确认阅读公告", "acknowledged_at": exists.acknowledged_at.isoformat()}
 
 
 def get_order_editable_fields(o: Order) -> List[str]:
@@ -1640,11 +1673,10 @@ def admin_list_audit_logs(
 
 @app.get("/api/admin/announcements")
 def admin_list_announcements(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
-    anns = db.query(Announcement).order_by(Announcement.id.desc()).all()
-    return [
-        {"id": a.id, "title": a.title, "content": a.content, "is_active": a.is_active, "is_mandatory": a.is_mandatory, "created_at": a.created_at.isoformat()}
-        for a in anns
-    ]
+    anns = db.query(Announcement).all()
+    items = [serialize_announcement(a) for a in anns]
+    items.sort(key=_announcement_sort_key, reverse=True)
+    return items
 
 
 @app.post("/api/admin/announcements")
@@ -1655,13 +1687,44 @@ def admin_create_announcement(req: AnnouncementCreateReq, admin: User = Depends(
     return {"message": "公告已发布"}
 
 
+@app.post("/api/admin/announcements/{ann_id}/pin")
+def admin_pin_announcement(
+    ann_id: int,
+    req: AdminAnnouncementPinReq,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    a = db.query(Announcement).filter_by(id=ann_id).first()
+    if not a:
+        raise HTTPException(status_code=404, detail="公告不存在")
+    ex = from_json(a.extra_data)
+    if req.pinned:
+        ex["is_pinned"] = True
+        ex["pinned_at"] = datetime.utcnow().isoformat()
+        action, msg = "置顶公告", "公告已置顶"
+    else:
+        ex["is_pinned"] = False
+        ex["pinned_at"] = ""
+        action, msg = "取消置顶公告", "已取消置顶"
+    a.extra_data = to_json(ex)
+    db.commit()
+    log_audit(db, admin, action, f"公告「{a.title}」", request=request)
+    return {"message": msg, "announcement": serialize_announcement(a)}
+
+
 @app.post("/api/admin/announcements/{ann_id}/revoke")
-def admin_revoke_announcement(ann_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+def admin_revoke_announcement(ann_id: int, request: Request, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     a = db.query(Announcement).filter_by(id=ann_id).first()
     if not a:
         raise HTTPException(status_code=404, detail="公告不存在")
     a.is_active = False
+    ex = from_json(a.extra_data)
+    ex["is_pinned"] = False
+    ex["pinned_at"] = ""
+    a.extra_data = to_json(ex)
     db.commit()
+    log_audit(db, admin, "撤回公告", f"撤回公告「{a.title}」", request=request)
     return {"message": "公告已撤回"}
 
 
