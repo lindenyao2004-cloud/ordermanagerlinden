@@ -1479,7 +1479,8 @@ def admin_update_after_sales_notes(
         f"工单 {ticket.ticket_no} 已更新营销专管员/售后专管员意见",
         request=request,
     )
-    return {"message": "意见已保存", "ticket": serialize_ticket(ticket, db)}
+    order = db.query(Order).filter_by(id=ticket.order_id).first()
+    return {"message": "意见已保存", "ticket": serialize_ticket(ticket, order)}
 
 
 @app.get("/api/admin/audit-logs")
