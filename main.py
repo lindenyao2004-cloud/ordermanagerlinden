@@ -1069,19 +1069,36 @@ def get_order_editable_fields(o: Order) -> List[str]:
     return list(CUSTOMER_EDITABLE_FIELDS)
 
 
+def _build_users_map(db: Session, user_ids) -> dict:
+    ids = list({int(uid) for uid in user_ids if uid})
+    if not ids:
+        return {}
+    return {u.id: u for u in db.query(User).filter(User.id.in_(ids)).all()}
+
+
+def _user_label(u: Optional[User]) -> str:
+    if not u:
+        return ""
+    return (u.display_name or u.username or "").strip()
+
+
 # ==================== 路由：订单管理 ====================
-def serialize_order(o: Order, is_admin: bool = False):
+def serialize_order(o: Order, is_admin: bool = False, users_map: Optional[dict] = None):
     extra = from_json(o.extra_data)
     safe_extra = dict(extra)
     note_val = safe_extra.get("note") or ""
     admin_note_val = safe_extra.get("admin_note") or ""
     if not is_admin:
         safe_extra.pop("admin_note", None)
+    account_user = users_map.get(o.account_id) if users_map else None
+    creator_user = users_map.get(o.created_by_id) if users_map else None
     data = {
         "id": o.id,
         "order_no": o.order_no,
         "account_id": o.account_id,
+        "account_name": _user_label(account_user),
         "created_by_id": o.created_by_id,
+        "created_by_name": _user_label(creator_user),
         "first_name": o.first_name,
         "last_name": o.last_name,
         "category": o.category,
@@ -1172,9 +1189,13 @@ def list_orders(
             raw_orders = [o for o in raw_orders if not from_json(o.extra_data).get("is_archived")]
     if page is not None:
         pg = paginate_list(raw_orders, page, page_size)
-        pg["items"] = [serialize_order(o, is_admin=(user.role == "admin")) for o in pg["items"]]
+        uids = {o.account_id for o in pg["items"]} | {o.created_by_id for o in pg["items"]}
+        users_map = _build_users_map(db, uids)
+        pg["items"] = [serialize_order(o, is_admin=(user.role == "admin"), users_map=users_map) for o in pg["items"]]
         return pg
-    return [serialize_order(o, is_admin=(user.role == "admin")) for o in raw_orders]
+    uids = {o.account_id for o in raw_orders} | {o.created_by_id for o in raw_orders}
+    users_map = _build_users_map(db, uids)
+    return [serialize_order(o, is_admin=(user.role == "admin"), users_map=users_map) for o in raw_orders]
 
 
 @app.get("/api/orders/{order_id}")
@@ -1188,7 +1209,8 @@ def get_order(order_id: int, request: Request, user: User = Depends(get_current_
             raise HTTPException(status_code=403, detail="无权访问该订单，此行为已被记录并上报管理员")
         if from_json(o.extra_data).get("is_hidden"):
             raise HTTPException(status_code=404, detail="订单不存在")
-    return serialize_order(o, is_admin=(user.role == "admin"))
+    users_map = _build_users_map(db, {o.account_id, o.created_by_id})
+    return serialize_order(o, is_admin=(user.role == "admin"), users_map=users_map)
 
 
 @app.post("/api/orders/{order_id}/archive")
@@ -1224,7 +1246,7 @@ def archive_order(order_id: int, request: Request, user: User = Depends(get_curr
     db.commit()
     db.refresh(o)
     log_audit(db, user, "管理员归档订单", f"归档订单 {o.order_no}（仅影响管理员，客户仍可见）", request=request)
-    return serialize_order(o, is_admin=True)
+    return serialize_order(o, is_admin=True, users_map=_build_users_map(db, {o.account_id, o.created_by_id}))
 
 
 @app.post("/api/admin/orders/{order_id}/archive")
@@ -1256,7 +1278,7 @@ def admin_toggle_order_archive(
     db.commit()
     db.refresh(o)
     log_audit(db, admin, action, detail, request=request)
-    return serialize_order(o, is_admin=True)
+    return serialize_order(o, is_admin=True, users_map=_build_users_map(db, {o.account_id, o.created_by_id}))
 
 
 @app.post("/api/admin/orders/{order_id}/hide")
@@ -1285,7 +1307,7 @@ def admin_toggle_order_hide(
     db.commit()
     db.refresh(o)
     log_audit(db, admin, action, detail, request=request)
-    return serialize_order(o, is_admin=True)
+    return serialize_order(o, is_admin=True, users_map=_build_users_map(db, {o.account_id, o.created_by_id}))
 
 
 @app.post("/api/orders")
@@ -1361,7 +1383,7 @@ def create_order(
         f"创建订单 {order.order_no} ({order.first_name} {order.last_name}, {order.category}, 费用: ¥{order.price:.2f}, 状态: {order.status})",
         request=request,
     )
-    return serialize_order(order, is_admin=(user.role == "admin"))
+    return serialize_order(order, is_admin=(user.role == "admin"), users_map=_build_users_map(db, {order.account_id, order.created_by_id}))
 
 
 @app.put("/api/orders/{order_id}")
@@ -1492,7 +1514,7 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
     db.refresh(o)
     change_summary = f"（{'; '.join(changed_labels)}）" if changed_labels else ""
     log_audit(db, user, "更新订单", f"更新订单 {o.order_no}{change_summary}，当前状态: {o.status}", request=request)
-    return serialize_order(o, is_admin=(user.role == "admin"))
+    return serialize_order(o, is_admin=(user.role == "admin"), users_map=_build_users_map(db, {o.account_id, o.created_by_id}))
 
 
 @app.post("/api/orders/{order_id}/attachment")
@@ -1528,13 +1550,14 @@ def upload_order_attachment(
     db.commit()
     db.refresh(o)
     log_audit(db, user, "更新订单附件", f"上传/更新订单 {o.order_no} 行程单/机票截图，当前状态: {o.status}", request=request)
-    return serialize_order(o, is_admin=(user.role == "admin"))
+    return serialize_order(o, is_admin=(user.role == "admin"), users_map=_build_users_map(db, {o.account_id, o.created_by_id}))
 
 
 # ==================== 路由：售后管理 ====================
-def serialize_ticket(t: AfterSalesTicket, order: Optional[Order] = None):
+def serialize_ticket(t: AfterSalesTicket, order: Optional[Order] = None, users_map: Optional[dict] = None):
     extra = from_json(t.extra_data)
     order_name = f"{order.first_name} {order.last_name}".strip() if order else ""
+    account_user = users_map.get(t.account_id) if users_map else None
     return {
         "id": t.id,
         "ticket_no": t.ticket_no,
@@ -1543,6 +1566,7 @@ def serialize_ticket(t: AfterSalesTicket, order: Optional[Order] = None):
         "order_name": order_name,
         "frequent_flyer_no": (order.frequent_flyer_no or "") if order else "",
         "account_id": t.account_id,
+        "account_name": _user_label(account_user),
         "reason": t.reason,
         "attachment_paths": from_json(t.attachment_paths) if t.attachment_paths.startswith("[") else [],
         "status": t.status,
@@ -1576,9 +1600,11 @@ def list_after_sales(
         ]
     if page is not None:
         pg = paginate_list(tickets, page, page_size)
-        pg["items"] = [serialize_ticket(t, orders_map.get(t.order_id)) for t in pg["items"]]
+        users_map = _build_users_map(db, {t.account_id for t in pg["items"]})
+        pg["items"] = [serialize_ticket(t, orders_map.get(t.order_id), users_map=users_map) for t in pg["items"]]
         return pg
-    return [serialize_ticket(t, orders_map.get(t.order_id)) for t in tickets]
+    users_map = _build_users_map(db, {t.account_id for t in tickets})
+    return [serialize_ticket(t, orders_map.get(t.order_id), users_map=users_map) for t in tickets]
 
 
 @app.post("/api/after-sales")
@@ -1622,7 +1648,7 @@ def create_after_sales(
     db.commit()
     db.refresh(ticket)
     log_audit(db, user, "申请售后", f"为订单 {order.order_no}（{order.first_name} {order.last_name}）提交售后 {ticket.ticket_no}，原因：{ticket.reason[:80]}", request=request)
-    return serialize_ticket(ticket, order)
+    return serialize_ticket(ticket, order, users_map=_build_users_map(db, {ticket.account_id}))
 
 
 # ==================== 路由：子账户与操作审计日志 ====================
@@ -1954,7 +1980,7 @@ def admin_update_after_sales_notes(
         request=request,
     )
     order = db.query(Order).filter_by(id=ticket.order_id).first()
-    return {"message": "意见已保存", "ticket": serialize_ticket(ticket, order)}
+    return {"message": "意见已保存", "ticket": serialize_ticket(ticket, order, users_map=_build_users_map(db, {ticket.account_id}))}
 
 
 @app.get("/api/admin/audit-logs")
