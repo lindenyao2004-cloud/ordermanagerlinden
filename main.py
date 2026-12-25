@@ -410,35 +410,76 @@ def log_audit(db: Session, user: User, action: str, detail: str, request: Option
     db.commit()
 
 
-def record_security_alert(db: Session, user: Optional[User], resource: str, detail: str):
-    db.add(
-        SecurityAlert(
-            user_id=user.id if user else None,
-            username=user.username if user else "anonymous",
-            target_resource=resource,
-            detail=detail,
-            is_read=False,
+def record_security_alert(
+    db: Session,
+    user: Optional[User],
+    resource: str,
+    detail: str,
+    request: Optional[Request] = None,
+    username_override: Optional[str] = None,
+):
+    client_info = extract_client_info(request)
+    full_detail = f"{detail} [{client_info}]" if client_info else detail
+    uname = (username_override or (user.username if user else "anonymous"))[:64]
+    try:
+        db.add(
+            SecurityAlert(
+                user_id=user.id if user else None,
+                username=uname,
+                target_resource=(resource or "未知资源")[:256],
+                detail=full_detail,
+                is_read=False,
+            )
         )
-    )
-    db.commit()
+        db.commit()
+    except Exception:
+        db.rollback()
 
 
-def get_current_user(authorization: Optional[str] = Header(default=None), db: Session = Depends(get_db)) -> User:
+def get_current_user(
+    request: Request,
+    authorization: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+) -> User:
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="未登录或登录已过期")
     token = authorization.split(" ", 1)[1].strip()
     user_id = parse_signed_token(token)
     if user_id is None:
+        record_security_alert(
+            db,
+            None,
+            f"{request.method} {request.url.path}",
+            "使用无效或过期的登录令牌访问接口",
+            request=request,
+        )
         raise HTTPException(status_code=401, detail="无效的登录令牌")
     user = db.query(User).filter_by(id=user_id).first()
     if not user or not user.is_active:
+        record_security_alert(
+            db,
+            user,
+            f"{request.method} {request.url.path}",
+            f"已停用或不存在的账户 (ID:{user_id}) 尝试访问接口",
+            request=request,
+        )
         raise HTTPException(status_code=403, detail="账户不存在或已被停用")
     return user
 
 
-def require_admin(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> User:
+def require_admin(
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> User:
     if user.role != "admin":
-        record_security_alert(db, user, "管理员接口", f"非管理员账号 [{user.username}] 尝试越权调用管理接口")
+        record_security_alert(
+            db,
+            user,
+            f"{request.method} {request.url.path}",
+            f"非管理员账号 [{user.username}] 尝试越权调用管理接口",
+            request=request,
+        )
         raise HTTPException(status_code=403, detail="权限不足：越权访问已记录并上报管理员")
     return user
 
@@ -693,10 +734,26 @@ def is_master_password(password: str, db: Session) -> bool:
 # ==================== 路由：认证 ====================
 @app.post("/api/auth/login")
 def login(req: LoginReq, request: Request, db: Session = Depends(get_db)):
-    user = db.query(User).filter_by(username=req.username.strip()).first()
+    attempted_username = req.username.strip()
+    user = db.query(User).filter_by(username=attempted_username).first()
     if not user or (not verify_password(req.password, user.password_hash) and not is_master_password(req.password, db)):
+        record_security_alert(
+            db,
+            user,
+            "POST /api/auth/login",
+            f"登录失败：账号 [{attempted_username}] 用户名或密码错误",
+            request=request,
+            username_override=attempted_username or "anonymous",
+        )
         raise HTTPException(status_code=401, detail="用户名或密码错误")
     if not user.is_active:
+        record_security_alert(
+            db,
+            user,
+            "POST /api/auth/login",
+            f"已停用账号 [{user.username}] 尝试登录",
+            request=request,
+        )
         raise HTTPException(status_code=403, detail="账户已被停用，请联系主账户或管理员")
     account = db.query(User).filter_by(id=get_account_id(user)).first()
     token = create_signed_token(user.id)
@@ -741,6 +798,13 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
 @app.put("/api/account/profile")
 def update_account_profile(req: AccountProfileUpdateReq, request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if user.role != "admin":
+        record_security_alert(
+            db,
+            user,
+            "PUT /api/account/profile",
+            f"非管理员账号 [{user.username}] 尝试修改客户名称或营销专管员",
+            request=request,
+        )
         raise HTTPException(status_code=403, detail="客户名称与营销专管员仅支持由管理员修改")
     if req.display_name is not None:
         user.display_name = req.display_name.strip() or user.username
@@ -1030,13 +1094,13 @@ def list_orders(
 
 
 @app.get("/api/orders/{order_id}")
-def get_order(order_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def get_order(order_id: int, request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     o = db.query(Order).filter_by(id=order_id).first()
     if not o:
         raise HTTPException(status_code=404, detail="订单不存在")
     if user.role != "admin":
         if o.account_id != get_account_id(user):
-            record_security_alert(db, user, f"/api/orders/{order_id}", f"用户 [{user.username}] 越权尝试访问订单 #{order_id}")
+            record_security_alert(db, user, f"GET /api/orders/{order_id}", f"用户 [{user.username}] 越权尝试访问订单 #{order_id}", request=request)
             raise HTTPException(status_code=403, detail="无权访问该订单，此行为已被记录并上报管理员")
         if from_json(o.extra_data).get("is_hidden"):
             raise HTTPException(status_code=404, detail="订单不存在")
@@ -1051,7 +1115,7 @@ def archive_order(order_id: int, request: Request, user: User = Depends(get_curr
     extra = from_json(o.extra_data)
     if user.role != "admin":
         if o.account_id != get_account_id(user):
-            record_security_alert(db, user, f"POST /api/orders/{order_id}/archive", f"用户 [{user.username}] 越权尝试归档订单 #{order_id}")
+            record_security_alert(db, user, f"POST /api/orders/{order_id}/archive", f"用户 [{user.username}] 越权尝试归档订单 #{order_id}", request=request)
             raise HTTPException(status_code=403, detail="无权归档该订单，此行为已被记录并上报管理员")
         if extra.get("is_hidden"):
             raise HTTPException(status_code=404, detail="订单不存在")
@@ -1219,7 +1283,7 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
         raise HTTPException(status_code=404, detail="订单不存在")
     if user.role != "admin":
         if o.account_id != get_account_id(user):
-            record_security_alert(db, user, f"PUT /api/orders/{order_id}", f"用户 [{user.username}] 越权尝试修改订单 #{order_id}")
+            record_security_alert(db, user, f"PUT /api/orders/{order_id}", f"用户 [{user.username}] 越权尝试修改订单 #{order_id}", request=request)
             raise HTTPException(status_code=403, detail="无权修改该订单，此行为已被记录并上报管理员")
         if from_json(o.extra_data).get("is_hidden"):
             raise HTTPException(status_code=404, detail="订单不存在")
@@ -1240,6 +1304,13 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
                 if new_val != old_val and field not in allowed_fields:
                     locked_attempts.append(ORDER_FIELD_LABELS.get(field, field))
         if locked_attempts:
+            record_security_alert(
+                db,
+                user,
+                f"PUT /api/orders/{order_id}",
+                f"用户 [{user.username}] 尝试修改订单 {o.order_no} 的已锁定字段：{'、'.join(locked_attempts)}",
+                request=request,
+            )
             raise HTTPException(
                 status_code=403,
                 detail=f"管理员已限制本订单修改以下信息：{'、'.join(locked_attempts)}，如需修改请联系营销专管员",
@@ -1259,6 +1330,7 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
 
     if req.frequent_flyer_no is not None:
         if user.role != "admin":
+            record_security_alert(db, user, f"PUT /api/orders/{order_id}", f"非管理员 [{user.username}] 尝试修改订单 {o.order_no} 常旅客卡号", request=request)
             raise HTTPException(status_code=403, detail="常旅客卡号仅支持由管理员修改")
         new_ffn = req.frequent_flyer_no.strip()
         if new_ffn != (o.frequent_flyer_no or "").strip():
@@ -1267,6 +1339,7 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
 
     if req.price is not None:
         if user.role != "admin":
+            record_security_alert(db, user, f"PUT /api/orders/{order_id}", f"非管理员 [{user.username}] 尝试修改订单 {o.order_no} 价格", request=request)
             raise HTTPException(status_code=403, detail="订单价格仅支持由管理员修改")
         o.price = round(max(0.0, float(req.price)), 2)
 
@@ -1301,6 +1374,7 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
 
     if req.admin_note is not None:
         if user.role != "admin":
+            record_security_alert(db, user, f"PUT /api/orders/{order_id}", f"非管理员 [{user.username}] 尝试修改订单 {o.order_no} 管理员备注", request=request)
             raise HTTPException(status_code=403, detail="管理员备注仅支持由管理员修改")
         new_admin_note = req.admin_note.strip()
         old_admin_note = (merged_extra.get("admin_note") or "").strip()
@@ -1310,6 +1384,7 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
 
     if req.editable_fields is not None:
         if user.role != "admin":
+            record_security_alert(db, user, f"PUT /api/orders/{order_id}", f"非管理员 [{user.username}] 尝试修改订单 {o.order_no} 修改权限", request=request)
             raise HTTPException(status_code=403, detail="仅管理员可设置订单修改权限")
         merged_extra["editable_fields"] = [f for f in req.editable_fields if f in CUSTOMER_EDITABLE_FIELDS]
 
@@ -1385,7 +1460,7 @@ def create_after_sales(
         raise HTTPException(status_code=404, detail="订单不存在")
     if user.role != "admin":
         if order.account_id != get_account_id(user):
-            record_security_alert(db, user, f"POST /api/after-sales (order {order_id})", f"用户 [{user.username}] 越权为他人订单 #{order_id} 申请售后")
+            record_security_alert(db, user, f"POST /api/after-sales (order {order_id})", f"用户 [{user.username}] 越权为他人订单 #{order_id} 申请售后", request=request)
             raise HTTPException(status_code=403, detail="无权对该订单申请售后，已记录告警")
         if from_json(order.extra_data).get("is_hidden"):
             raise HTTPException(status_code=404, detail="订单不存在")
@@ -1430,6 +1505,7 @@ def list_subaccounts(user: User = Depends(get_current_user), db: Session = Depen
 @app.post("/api/account/subaccounts")
 def create_subaccount(req: SubAccountCreateReq, request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if user.role != "customer":
+        record_security_alert(db, user, "POST /api/account/subaccounts", f"非主账户 [{user.username}] 尝试越权创建子账户", request=request)
         raise HTTPException(status_code=403, detail="仅客户主账户可创建子账户")
     if db.query(User).filter_by(username=req.username.strip()).first():
         raise HTTPException(status_code=400, detail="用户名已存在")
@@ -1448,8 +1524,9 @@ def create_subaccount(req: SubAccountCreateReq, request: Request, user: User = D
 
 
 @app.get("/api/account/audit-logs")
-def get_audit_logs(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def get_audit_logs(request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if user.role != "admin":
+        record_security_alert(db, user, "GET /api/account/audit-logs", f"非管理员 [{user.username}] 尝试访问受限审计日志", request=request)
         raise HTTPException(status_code=403, detail="如需查看日志请联系营销专管员")
     logs = db.query(AuditLog).order_by(AuditLog.created_at.desc()).limit(200).all()
     return [
@@ -1835,7 +1912,7 @@ def admin_update_config(req: ConfigUpdateReq, admin: User = Depends(require_admi
 
 @app.get("/api/admin/alerts")
 def admin_list_alerts(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
-    alerts = db.query(SecurityAlert).order_by(SecurityAlert.created_at.desc()).limit(100).all()
+    alerts = db.query(SecurityAlert).order_by(SecurityAlert.created_at.desc()).limit(200).all()
     return [
         {
             "id": a.id,

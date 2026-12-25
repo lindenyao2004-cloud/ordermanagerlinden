@@ -1515,9 +1515,12 @@
 
         <!-- ==================== 管理员：安全告警 ==================== -->
         <section v-if="tab==='admin_alerts'" class="space-y-5">
-          <div>
-            <h1 class="text-xl md:text-2xl font-semibold tracking-tight text-[#b42318]">越权访问安全告警中心</h1>
-            <p class="mt-0.5 text-sm text-[#55626b]">记录并审计越权访问行为</p>
+          <div class="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h1 class="text-xl md:text-2xl font-semibold tracking-tight text-[#b42318]">越权访问安全告警中心</h1>
+              <p class="mt-0.5 text-sm text-[#55626b]">记录异常登录、越权访问与受限字段修改（含账户、IP/地区与时间）</p>
+            </div>
+            <button @click="loadAdminData" class="btn btn-soft btn-sm">刷新</button>
           </div>
           <div v-if="!adminAlerts.length" class="panel p-8 text-center text-sm text-[#76838c]">暂无越权告警记录</div>
           <div v-else class="space-y-2.5">
