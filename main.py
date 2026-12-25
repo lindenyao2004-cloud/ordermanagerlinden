@@ -131,7 +131,7 @@ def verify_password(password: str, stored_hash: str) -> bool:
 
 
 def create_signed_token(user_id: int) -> str:
-    exp = int((datetime.utcnow() + timedelta(days=7)).timestamp())
+    exp = int((datetime.utcnow() + timedelta(minutes=30)).timestamp())
     payload = f"{user_id}:{exp}".encode("utf-8")
     sig = hmac.new(SECRET_KEY.encode("utf-8"), payload, hashlib.sha256).hexdigest()
     raw = f"{user_id}:{exp}:{sig}".encode("utf-8")

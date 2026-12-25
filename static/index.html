@@ -2105,7 +2105,11 @@ createApp({
       if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
       const res = await fetch(path, { ...options, headers });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || '请求失败');
+      if (!res.ok) {
+        const err = new Error(data.detail || '请求失败');
+        err.status = res.status;
+        throw err;
+      }
       return data;
     },
     apiUpload(path, formData, label = '正在上传中...') {
@@ -2188,16 +2192,25 @@ createApp({
     async bootstrap() {
       this._bootstrapping = true;
       try {
-        this.user = await this.api('/api/auth/me');
+        let me;
+        try {
+          me = await this.api('/api/auth/me');
+        } catch (e) {
+          if (e && (e.status === 401 || e.status === 403)) {
+            this.logout();
+          } else {
+            this.errorMsg = (e && e.message) ? `连接暂不稳定：${e.message}（请稍后刷新）` : '连接暂不稳定，请稍后刷新';
+          }
+          return;
+        }
+        this.user = me;
         if (this.user.role === 'admin') {
           this.tab = 'admin_orders';
-          await Promise.all([this.loadOrders(), this.loadArchivedOrders(), this.loadTickets(), this.loadAdminData(), this.loadAdminAuditLogs()]);
+          await Promise.allSettled([this.loadOrders(), this.loadArchivedOrders(), this.loadTickets(), this.loadAdminData(), this.loadAdminAuditLogs()]);
         } else {
           this.tab = 'dashboard';
-          await Promise.all([this.loadDashboard(), this.loadOrders(), this.loadAllOrders(), this.loadArchivedOrders(), this.loadTickets(), this.loadAccountData(), this.loadPendingAnnouncements(), this.loadAnnouncementHistory()]);
+          await Promise.allSettled([this.loadDashboard(), this.loadOrders(), this.loadAllOrders(), this.loadArchivedOrders(), this.loadTickets(), this.loadAccountData(), this.loadPendingAnnouncements(), this.loadAnnouncementHistory()]);
         }
-      } catch (e) {
-        this.logout();
       } finally {
         this.$nextTick(() => { this._bootstrapping = false; });
       }
