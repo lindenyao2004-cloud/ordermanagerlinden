@@ -649,6 +649,7 @@
                     <div class="col-span-2"><span class="text-[#76838c]">航司：</span>{{ o.airline || '-' }}</div>
                     <div class="col-span-2"><span class="text-[#76838c]">行程：</span>{{ o.departure_location || '-' }} → {{ o.arrival_location || '-' }}</div>
                     <div class="col-span-2"><span class="text-[#76838c]">常旅客卡号：</span><span class="font-mono tabular text-[#12191e]">{{ o.frequent_flyer_no || '-' }}</span></div>
+                    <div v-if="o.note" class="col-span-2"><span class="text-[#76838c]">备注：</span><span class="text-[#12191e]">{{ o.note }}</span></div>
                   </div>
                   <div class="flex flex-wrap gap-2 pt-1">
                     <button @click="openCustomerEditOrder(o)" class="btn btn-soft btn-sm">
@@ -1093,6 +1094,8 @@
                     <div><span class="text-[#76838c]">日期：</span><span class="tabular">{{ o.departure_date || '-' }}</span></div>
                     <div class="col-span-2"><span class="text-[#76838c]">航司：</span>{{ o.airline || '-' }}</div>
                     <div class="col-span-2"><span class="text-[#76838c]">行程：</span>{{ o.departure_location || '-' }} → {{ o.arrival_location || '-' }}</div>
+                    <div v-if="o.note" class="col-span-2"><span class="text-[#76838c]">备注：</span><span class="text-[#12191e]">{{ o.note }}</span></div>
+                    <div v-if="o.admin_note" class="col-span-2"><span class="text-[#9a5b13]">管理员备注：</span><span class="text-[#12191e]">{{ o.admin_note }}</span></div>
                   </div>
                   <div class="flex items-center gap-2">
                     <input v-model="o._ffn" placeholder="输入常旅客卡号" class="field font-mono text-sm flex-1" />
@@ -1705,6 +1708,8 @@
         <div class="rounded-lg bg-[#f6f7f5] p-3"><span class="text-xs text-[#76838c] block">降落地点</span><span class="font-medium">{{ archivedOrderDetail.arrival_location || '-' }}</span></div>
         <div class="rounded-lg bg-[#f6f7f5] p-3"><span class="text-xs text-[#76838c] block">常旅客卡号</span><span class="font-mono font-medium tabular">{{ archivedOrderDetail.frequent_flyer_no || '-' }}</span></div>
         <div class="rounded-lg bg-[#f6f7f5] p-3"><span class="text-xs text-[#76838c] block">最终状态</span><span :class="statusCls(archivedOrderDetail.status)">{{ archivedOrderDetail.status }}</span></div>
+        <div class="sm:col-span-2 rounded-lg bg-[#f6f7f5] p-3"><span class="text-xs text-[#76838c] block">备注</span><span class="whitespace-pre-wrap">{{ archivedOrderDetail.note || '-' }}</span></div>
+        <div v-if="user.role === 'admin'" class="sm:col-span-2 rounded-lg bg-[#fef6e7] border border-[#f5dca8] p-3"><span class="text-xs text-[#9a5b13] block">管理员备注（仅管理员可见）</span><span class="whitespace-pre-wrap text-[#12191e]">{{ archivedOrderDetail.admin_note || '-' }}</span></div>
       </div>
       <div class="rounded-lg border border-[#eef1f3] p-3 space-y-2">
         <div class="text-xs text-[#76838c]">行程单 / 机票截图</div>
@@ -1782,6 +1787,14 @@
             <select v-model="adminOrderDetail.status" class="field">
               <option v-for="s in meta.order_statuses" :key="s" :value="s">{{ s }}</option>
             </select>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs text-[#55626b] mb-1">备注（客户可见，可在下方权限中控制客户是否可改）</label>
+            <textarea v-model="adminOrderDetail.note" rows="2" placeholder="填写备注（客户可见）" class="field"></textarea>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs text-[#9a5b13] mb-1">管理员备注（仅管理员可见）</label>
+            <textarea v-model="adminOrderDetail.admin_note" rows="2" placeholder="填写内部管理员备注（客户不可见）" class="field !border-[#e8c67d] !bg-[#fffcf5]"></textarea>
           </div>
         </div>
         <div class="space-y-2.5 border-t border-[#eef1f3] pt-3">
@@ -1879,6 +1892,13 @@
             <label class="block text-xs text-[#55626b] mb-1">常旅客卡号（仅管理员可修改）</label>
             <input :value="customerOrderEdit.frequent_flyer_no || '未填写'" disabled class="field font-mono tabular" />
           </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs text-[#55626b] mb-1">
+              备注
+              <span v-if="!canCustomerEditField('note')" class="text-[#9a5b13]">（已锁定）</span>
+            </label>
+            <textarea v-model="customerOrderEdit.note" :disabled="!canCustomerEditField('note')" rows="2" placeholder="填写订单备注" class="field"></textarea>
+          </div>
         </div>
         <div class="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-1">
           <button type="button" @click="customerOrderEdit = null" class="btn btn-soft w-full sm:w-auto">关闭</button>
@@ -1944,7 +1964,8 @@ createApp({
         { key: 'departure_date', label: '起飞日期' },
         { key: 'departure_location', label: '起飞地点' },
         { key: 'arrival_location', label: '降落地点' },
-        { key: 'airline', label: '航空公司' }
+        { key: 'airline', label: '航空公司' },
+        { key: 'note', label: '备注' }
       ],
       adjustCust: null,
       adjustForm: { amount: 0, reason: '' },
@@ -2623,11 +2644,13 @@ createApp({
             arrival_location: d.arrival_location || '',
             frequent_flyer_no: (d.frequent_flyer_no || '').trim(),
             status: d.status,
+            note: d.note || '',
+            admin_note: d.admin_note || '',
             editable_fields: Array.isArray(d.editable_fields) ? d.editable_fields : []
           })
         });
         this.adminOrderDetail = null;
-        await this.loadOrders();
+        await Promise.all([this.loadOrders(), this.loadAdminAuditLogs()]);
       });
     },
     async saveTicketNotes(t) {

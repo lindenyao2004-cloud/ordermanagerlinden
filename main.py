@@ -100,6 +100,7 @@ CUSTOMER_EDITABLE_FIELDS = [
     "departure_location",
     "arrival_location",
     "airline",
+    "note",
 ]
 
 ORDER_FIELD_LABELS = {
@@ -110,6 +111,7 @@ ORDER_FIELD_LABELS = {
     "departure_location": "起飞地点",
     "arrival_location": "降落地点",
     "airline": "航空公司",
+    "note": "备注",
 }
 
 
@@ -585,6 +587,8 @@ class OrderUpdateReq(BaseModel):
     frequent_flyer_no: Optional[str] = None
     price: Optional[float] = None
     status: Optional[str] = None
+    note: Optional[str] = None
+    admin_note: Optional[str] = None
     editable_fields: Optional[List[str]] = None
     extra_data: Optional[Dict[str, Any]] = None
 
@@ -935,9 +939,14 @@ def get_order_editable_fields(o: Order) -> List[str]:
 
 
 # ==================== 路由：订单管理 ====================
-def serialize_order(o: Order):
+def serialize_order(o: Order, is_admin: bool = False):
     extra = from_json(o.extra_data)
-    return {
+    safe_extra = dict(extra)
+    note_val = safe_extra.get("note") or ""
+    admin_note_val = safe_extra.get("admin_note") or ""
+    if not is_admin:
+        safe_extra.pop("admin_note", None)
+    data = {
         "id": o.id,
         "order_no": o.order_no,
         "account_id": o.account_id,
@@ -953,6 +962,7 @@ def serialize_order(o: Order):
         "price": round(o.price or 0.0, 2),
         "attachment_path": o.attachment_path,
         "status": o.status,
+        "note": note_val,
         "is_archived": bool(extra.get("is_archived")),
         "archived_at": extra.get("archived_at") or "",
         "archived_by": extra.get("archived_by") or "",
@@ -964,10 +974,13 @@ def serialize_order(o: Order):
         "hidden_by": extra.get("hidden_by") or "",
         "can_archive": can_archive_order(o),
         "editable_fields": get_order_editable_fields(o),
-        "extra_data": extra,
+        "extra_data": safe_extra,
         "created_at": o.created_at.isoformat(),
         "updated_at": o.updated_at.isoformat() if o.updated_at else o.created_at.isoformat(),
     }
+    if is_admin:
+        data["admin_note"] = admin_note_val
+    return data
 
 
 @app.get("/api/orders")
@@ -996,7 +1009,7 @@ def list_orders(
             | (Order.departure_location.like(kw))
             | (Order.arrival_location.like(kw))
         )
-    items = [serialize_order(o) for o in q.order_by(Order.created_at.desc()).all()]
+    items = [serialize_order(o, is_admin=(user.role == "admin")) for o in q.order_by(Order.created_at.desc()).all()]
     if user.role == "admin":
         if archived == "true":
             items = [i for i in items if i["is_archived"] or i["admin_archived"] or i["is_hidden"]]
@@ -1023,7 +1036,7 @@ def get_order(order_id: int, user: User = Depends(get_current_user), db: Session
             raise HTTPException(status_code=403, detail="无权访问该订单，此行为已被记录并上报管理员")
         if from_json(o.extra_data).get("is_hidden"):
             raise HTTPException(status_code=404, detail="订单不存在")
-    return serialize_order(o)
+    return serialize_order(o, is_admin=(user.role == "admin"))
 
 
 @app.post("/api/orders/{order_id}/archive")
@@ -1039,7 +1052,7 @@ def archive_order(order_id: int, request: Request, user: User = Depends(get_curr
         if extra.get("is_hidden"):
             raise HTTPException(status_code=404, detail="订单不存在")
         if extra.get("is_archived"):
-            return serialize_order(o)
+            return serialize_order(o, is_admin=False)
         if not can_archive_order(o):
             raise HTTPException(status_code=400, detail="仅飞行完成 7 天后且非售后中的订单可以归档")
         extra["is_archived"] = True
@@ -1049,7 +1062,7 @@ def archive_order(order_id: int, request: Request, user: User = Depends(get_curr
         db.commit()
         db.refresh(o)
         log_audit(db, user, "归档订单", f"归档订单 {o.order_no}（{o.first_name} {o.last_name}）", request=request)
-        return serialize_order(o)
+        return serialize_order(o, is_admin=False)
 
     # 管理员调用此接口时执行管理员归档（不影响客户视图）
     extra["admin_archived"] = True
@@ -1059,7 +1072,7 @@ def archive_order(order_id: int, request: Request, user: User = Depends(get_curr
     db.commit()
     db.refresh(o)
     log_audit(db, user, "管理员归档订单", f"归档订单 {o.order_no}（仅影响管理员，客户仍可见）", request=request)
-    return serialize_order(o)
+    return serialize_order(o, is_admin=True)
 
 
 @app.post("/api/admin/orders/{order_id}/archive")
@@ -1091,7 +1104,7 @@ def admin_toggle_order_archive(
     db.commit()
     db.refresh(o)
     log_audit(db, admin, action, detail, request=request)
-    return serialize_order(o)
+    return serialize_order(o, is_admin=True)
 
 
 @app.post("/api/admin/orders/{order_id}/hide")
@@ -1120,7 +1133,7 @@ def admin_toggle_order_hide(
     db.commit()
     db.refresh(o)
     log_audit(db, admin, action, detail, request=request)
-    return serialize_order(o)
+    return serialize_order(o, is_admin=True)
 
 
 @app.post("/api/orders")
@@ -1192,7 +1205,7 @@ def create_order(
         f"创建订单 {order.order_no} ({order.first_name} {order.last_name}, {order.category}, 费用: ¥{order.price:.2f}, 状态: {order.status})",
         request=request,
     )
-    return serialize_order(order)
+    return serialize_order(order, is_admin=(user.role == "admin"))
 
 
 @app.put("/api/orders/{order_id}")
@@ -1211,13 +1224,15 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
     allowed_fields = set(get_order_editable_fields(o))
     changed_labels = []
 
+    merged_extra = from_json(o.extra_data)
+
     if user.role != "admin":
         locked_attempts = []
         for field in CUSTOMER_EDITABLE_FIELDS:
             val = getattr(req, field)
             if val is not None:
                 new_val = val.strip()
-                old_val = (getattr(o, field) or "").strip()
+                old_val = ((merged_extra.get("note") or "") if field == "note" else (getattr(o, field) or "")).strip()
                 if new_val != old_val and field not in allowed_fields:
                     locked_attempts.append(ORDER_FIELD_LABELS.get(field, field))
         if locked_attempts:
@@ -1227,6 +1242,8 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
             )
 
     for field in CUSTOMER_EDITABLE_FIELDS:
+        if field == "note":
+            continue
         val = getattr(req, field)
         if val is not None:
             if user.role == "admin" or field in allowed_fields:
@@ -1249,7 +1266,6 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
             raise HTTPException(status_code=403, detail="订单价格仅支持由管理员修改")
         o.price = round(max(0.0, float(req.price)), 2)
 
-    merged_extra = from_json(o.extra_data)
     if req.extra_data is not None:
         safe_extra = dict(req.extra_data)
         if user.role != "admin":
@@ -1264,9 +1280,29 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
                 "is_hidden",
                 "hidden_at",
                 "hidden_by",
+                "admin_note",
             ):
                 safe_extra.pop(k, None)
+            if "note" not in allowed_fields:
+                safe_extra.pop("note", None)
         merged_extra.update(safe_extra)
+
+    if req.note is not None:
+        if user.role == "admin" or "note" in allowed_fields:
+            new_note = req.note.strip()
+            old_note = (merged_extra.get("note") or "").strip()
+            if new_note != old_note:
+                changed_labels.append(f"备注: {old_note or '空'}→{new_note or '空'}")
+            merged_extra["note"] = new_note
+
+    if req.admin_note is not None:
+        if user.role != "admin":
+            raise HTTPException(status_code=403, detail="管理员备注仅支持由管理员修改")
+        new_admin_note = req.admin_note.strip()
+        old_admin_note = (merged_extra.get("admin_note") or "").strip()
+        if new_admin_note != old_admin_note:
+            changed_labels.append("更新管理员备注")
+        merged_extra["admin_note"] = new_admin_note
 
     if req.editable_fields is not None:
         if user.role != "admin":
@@ -1287,7 +1323,7 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
     db.refresh(o)
     change_summary = f"（{'; '.join(changed_labels)}）" if changed_labels else ""
     log_audit(db, user, "更新订单", f"更新订单 {o.order_no}{change_summary}，当前状态: {o.status}", request=request)
-    return serialize_order(o)
+    return serialize_order(o, is_admin=(user.role == "admin"))
 
 
 # ==================== 路由：售后管理 ====================
