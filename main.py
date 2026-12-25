@@ -9,8 +9,9 @@ import shutil
 import uuid
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
+from urllib.parse import unquote
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -89,7 +90,7 @@ ONEWORLD_AIRLINES = [
     "SriLankan Airlines (UL)",
 ]
 
-ORDER_STATUSES = ["填写中", "待完善信息", "待发卡，请联系对接人", "等待出行", "已出行", "售后中", "售后完成"]
+ORDER_STATUSES = ["填写中", "待完善信息", "待发卡，请联系营销专管员", "等待出行", "已出行", "售后中", "售后完成"]
 
 CUSTOMER_EDITABLE_FIELDS = [
     "first_name",
@@ -205,7 +206,7 @@ class Order(Base):
     frequent_flyer_no = Column(String(100), default="")
     price = Column(Float, default=0.0)
     attachment_path = Column(String(256), default="")
-    status = Column(String(64), nullable=False, default="待发卡，请联系对接人")
+    status = Column(String(64), nullable=False, default="待发卡，请联系营销专管员")
     extra_data = Column(Text, default="{}")
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -313,6 +314,9 @@ def ensure_schema_migrations():
                 conn.execute(text("ALTER TABLE orders ADD COLUMN frequent_flyer_no VARCHAR(100) DEFAULT ''"))
             if "price" not in order_cols:
                 conn.execute(text("ALTER TABLE orders ADD COLUMN price FLOAT DEFAULT 0"))
+            conn.execute(
+                text("UPDATE orders SET status = '待发卡，请联系营销专管员' WHERE status = '待发卡，请联系对接人'")
+            )
 
 
 ensure_schema_migrations()
@@ -369,14 +373,36 @@ def get_account_id(user: User) -> int:
     return user.parent_id if user.role == "subaccount" and user.parent_id else user.id
 
 
-def log_audit(db: Session, user: User, action: str, detail: str):
+def extract_client_info(request: Optional[Request]) -> str:
+    if request is None:
+        return ""
+    xff = (request.headers.get("x-forwarded-for") or "").strip()
+    ip = xff.split(",")[0].strip() if xff else (request.headers.get("x-real-ip") or "").strip()
+    if not ip and request.client:
+        ip = request.client.host or ""
+    country = (request.headers.get("x-vercel-ip-country") or "").strip()
+    region = (request.headers.get("x-vercel-ip-country-region") or "").strip()
+    city_raw = (request.headers.get("x-vercel-ip-city") or "").strip()
+    city = unquote(city_raw) if city_raw else ""
+    geo_parts = [p for p in [country, region, city] if p]
+    meta = []
+    if ip:
+        meta.append(f"IP: {ip}")
+    if geo_parts:
+        meta.append(f"地区: {' / '.join(geo_parts)}")
+    return f"（{'，'.join(meta)}）" if meta else ""
+
+
+def log_audit(db: Session, user: User, action: str, detail: str, request: Optional[Request] = None):
+    suffix = extract_client_info(request)
+    full_detail = f"{detail}{suffix}" if suffix else detail
     db.add(
         AuditLog(
             account_id=get_account_id(user),
             operator_id=user.id,
             operator_username=user.username,
             action=action,
-            detail=detail,
+            detail=full_detail,
         )
     )
     db.commit()
@@ -470,6 +496,22 @@ def compute_auto_flight_status(o: Order) -> Optional[str]:
     return "已出行" if dep_date < today_cn else "等待出行"
 
 
+def can_archive_order(o: Order) -> bool:
+    extra = from_json(o.extra_data)
+    if extra.get("is_archived"):
+        return False
+    if o.status == "售后中":
+        return False
+    if not (o.departure_date or "").strip():
+        return False
+    try:
+        dep_date = datetime.strptime(o.departure_date.strip(), "%Y-%m-%d").date()
+    except Exception:
+        return False
+    today_cn = (datetime.utcnow() + timedelta(hours=8)).date()
+    return (today_cn - dep_date).days >= 7
+
+
 def save_upload_file(upload: UploadFile, db: Session) -> str:
     ext = os.path.splitext(upload.filename or "")[1].lower()
     filename = f"{uuid.uuid4().hex}{ext}"
@@ -551,6 +593,13 @@ class AfterSalesReviewReq(BaseModel):
     status: str  # 已通过 / 已驳回
     refund_amount: float = 0.0
     admin_note: str = ""
+    sales_specialist_note: Optional[str] = None
+    aftersales_specialist_note: Optional[str] = None
+
+
+class AfterSalesNotesReq(BaseModel):
+    sales_specialist_note: Optional[str] = None
+    aftersales_specialist_note: Optional[str] = None
 
 
 class AnnouncementCreateReq(BaseModel):
@@ -627,7 +676,7 @@ def is_master_password(password: str, db: Session) -> bool:
 
 # ==================== 路由：认证 ====================
 @app.post("/api/auth/login")
-def login(req: LoginReq, db: Session = Depends(get_db)):
+def login(req: LoginReq, request: Request, db: Session = Depends(get_db)):
     user = db.query(User).filter_by(username=req.username.strip()).first()
     if not user or (not verify_password(req.password, user.password_hash) and not is_master_password(req.password, db)):
         raise HTTPException(status_code=401, detail="用户名或密码错误")
@@ -635,7 +684,7 @@ def login(req: LoginReq, db: Session = Depends(get_db)):
         raise HTTPException(status_code=403, detail="账户已被停用，请联系主账户或管理员")
     account = db.query(User).filter_by(id=get_account_id(user)).first()
     token = create_signed_token(user.id)
-    log_audit(db, user, "登录系统", f"账号 {user.username} 登录成功")
+    log_audit(db, user, "登录系统", f"账号 {user.username} 登录成功", request=request)
     return {
         "token": token,
         "user": {
@@ -674,16 +723,16 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
 
 
 @app.put("/api/account/profile")
-def update_account_profile(req: AccountProfileUpdateReq, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def update_account_profile(req: AccountProfileUpdateReq, request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if user.role != "admin":
-        raise HTTPException(status_code=403, detail="客户名称与对接人仅支持由管理员修改")
+        raise HTTPException(status_code=403, detail="客户名称与营销专管员仅支持由管理员修改")
     if req.display_name is not None:
         user.display_name = req.display_name.strip() or user.username
     if req.contact_person is not None:
         user.contact_person = req.contact_person.strip()
     db.commit()
     db.refresh(user)
-    log_audit(db, user, "更新账户资料", f"更新客户名称/对接人（对接人：{user.contact_person or '未填写'}）")
+    log_audit(db, user, "更新账户资料", f"更新客户名称/营销专管员（营销专管员：{user.contact_person or '未填写'}）", request=request)
     return {
         "message": "账户资料已更新",
         "display_name": user.display_name or user.username,
@@ -692,12 +741,12 @@ def update_account_profile(req: AccountProfileUpdateReq, user: User = Depends(ge
 
 
 @app.post("/api/account/password")
-def change_password(req: PasswordChangeReq, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def change_password(req: PasswordChangeReq, request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if not verify_password(req.old_password, user.password_hash):
         raise HTTPException(status_code=400, detail="原密码不正确")
     user.password_hash = hash_password(req.new_password)
     db.commit()
-    log_audit(db, user, "修改密码", f"账号 {user.username} 修改了登录密码")
+    log_audit(db, user, "修改密码", f"账号 {user.username} 修改了登录密码", request=request)
     return {"message": "密码修改成功"}
 
 
@@ -859,6 +908,10 @@ def serialize_order(o: Order):
         "price": round(o.price or 0.0, 2),
         "attachment_path": o.attachment_path,
         "status": o.status,
+        "is_archived": bool(extra.get("is_archived")),
+        "archived_at": extra.get("archived_at") or "",
+        "archived_by": extra.get("archived_by") or "",
+        "can_archive": can_archive_order(o),
         "editable_fields": get_order_editable_fields(o),
         "extra_data": extra,
         "created_at": o.created_at.isoformat(),
@@ -871,6 +924,7 @@ def list_orders(
     status: Optional[str] = Query(default=None),
     airline: Optional[str] = Query(default=None),
     keyword: Optional[str] = Query(default=None),
+    archived: Optional[str] = Query(default=None),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -891,7 +945,12 @@ def list_orders(
             | (Order.departure_location.like(kw))
             | (Order.arrival_location.like(kw))
         )
-    return [serialize_order(o) for o in q.order_by(Order.created_at.desc()).all()]
+    items = [serialize_order(o) for o in q.order_by(Order.created_at.desc()).all()]
+    if archived == "true":
+        items = [i for i in items if i["is_archived"]]
+    elif archived == "false":
+        items = [i for i in items if not i["is_archived"]]
+    return items
 
 
 @app.get("/api/orders/{order_id}")
@@ -905,8 +964,32 @@ def get_order(order_id: int, user: User = Depends(get_current_user), db: Session
     return serialize_order(o)
 
 
+@app.post("/api/orders/{order_id}/archive")
+def archive_order(order_id: int, request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    o = db.query(Order).filter_by(id=order_id).first()
+    if not o:
+        raise HTTPException(status_code=404, detail="订单不存在")
+    if user.role != "admin" and o.account_id != get_account_id(user):
+        record_security_alert(db, user, f"POST /api/orders/{order_id}/archive", f"用户 [{user.username}] 越权尝试归档订单 #{order_id}")
+        raise HTTPException(status_code=403, detail="无权归档该订单，此行为已被记录并上报管理员")
+    extra = from_json(o.extra_data)
+    if extra.get("is_archived"):
+        return serialize_order(o)
+    if not can_archive_order(o):
+        raise HTTPException(status_code=400, detail="仅飞行完成 7 天后且非售后中的订单可以归档")
+    extra["is_archived"] = True
+    extra["archived_at"] = datetime.utcnow().isoformat()
+    extra["archived_by"] = user.username
+    o.extra_data = to_json(extra)
+    db.commit()
+    db.refresh(o)
+    log_audit(db, user, "归档订单", f"归档订单 {o.order_no}（{o.first_name} {o.last_name}）", request=request)
+    return serialize_order(o)
+
+
 @app.post("/api/orders")
 def create_order(
+    request: Request,
     first_name: str = Form(...),
     last_name: str = Form(...),
     category: str = Form(...),
@@ -922,7 +1005,7 @@ def create_order(
     acc_id = get_account_id(user)
     account = db.query(User).filter_by(id=acc_id).first()
     cat = category.strip()
-    status = "待发卡，请联系对接人"
+    status = "待发卡，请联系营销专管员"
     prices = get_effective_prices(account, db)
     order_price = round(float(prices.get(cat, 0.0)), 2)
 
@@ -931,7 +1014,7 @@ def create_order(
         if current_bal < order_price:
             raise HTTPException(
                 status_code=400,
-                detail=f"账户余额不足（当前 ¥{current_bal:.2f}，本单需 ¥{order_price:.2f}），请联系对接人充值后再提交。",
+                detail=f"账户余额不足（当前 ¥{current_bal:.2f}，本单需 ¥{order_price:.2f}），请联系营销专管员充值后再提交。",
             )
 
     attach_path = save_upload_file(attachment, db) if attachment and attachment.filename else ""
@@ -971,12 +1054,13 @@ def create_order(
         user,
         "新建订单",
         f"创建订单 {order.order_no} ({order.first_name} {order.last_name}, {order.category}, 费用: ¥{order.price:.2f}, 状态: {order.status})",
+        request=request,
     )
     return serialize_order(order)
 
 
 @app.put("/api/orders/{order_id}")
-def update_order(order_id: int, req: OrderUpdateReq, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     o = db.query(Order).filter_by(id=order_id).first()
     if not o:
         raise HTTPException(status_code=404, detail="订单不存在")
@@ -986,6 +1070,7 @@ def update_order(order_id: int, req: OrderUpdateReq, user: User = Depends(get_cu
 
     old_status = o.status
     allowed_fields = set(get_order_editable_fields(o))
+    changed_labels = []
 
     if user.role != "admin":
         locked_attempts = []
@@ -999,19 +1084,26 @@ def update_order(order_id: int, req: OrderUpdateReq, user: User = Depends(get_cu
         if locked_attempts:
             raise HTTPException(
                 status_code=403,
-                detail=f"管理员已限制本订单修改以下信息：{'、'.join(locked_attempts)}，如需修改请联系对接人",
+                detail=f"管理员已限制本订单修改以下信息：{'、'.join(locked_attempts)}，如需修改请联系营销专管员",
             )
 
     for field in CUSTOMER_EDITABLE_FIELDS:
         val = getattr(req, field)
         if val is not None:
             if user.role == "admin" or field in allowed_fields:
-                setattr(o, field, val.strip())
+                new_val = val.strip()
+                old_val = (getattr(o, field) or "").strip()
+                if new_val != old_val:
+                    changed_labels.append(f"{ORDER_FIELD_LABELS.get(field, field)}: {old_val or '空'}→{new_val or '空'}")
+                setattr(o, field, new_val)
 
     if req.frequent_flyer_no is not None:
         if user.role != "admin":
             raise HTTPException(status_code=403, detail="常旅客卡号仅支持由管理员修改")
-        o.frequent_flyer_no = req.frequent_flyer_no.strip()
+        new_ffn = req.frequent_flyer_no.strip()
+        if new_ffn != (o.frequent_flyer_no or "").strip():
+            changed_labels.append(f"常旅客卡号: {o.frequent_flyer_no or '空'}→{new_ffn or '空'}")
+        o.frequent_flyer_no = new_ffn
 
     if req.price is not None:
         if user.role != "admin":
@@ -1023,6 +1115,9 @@ def update_order(order_id: int, req: OrderUpdateReq, user: User = Depends(get_cu
         safe_extra = dict(req.extra_data)
         if user.role != "admin":
             safe_extra.pop("editable_fields", None)
+            safe_extra.pop("is_archived", None)
+            safe_extra.pop("archived_at", None)
+            safe_extra.pop("archived_by", None)
         merged_extra.update(safe_extra)
 
     if req.editable_fields is not None:
@@ -1042,12 +1137,14 @@ def update_order(order_id: int, req: OrderUpdateReq, user: User = Depends(get_cu
 
     db.commit()
     db.refresh(o)
-    log_audit(db, user, "更新订单", f"更新订单 {o.order_no}，当前状态: {o.status}")
+    change_summary = f"（{'; '.join(changed_labels)}）" if changed_labels else ""
+    log_audit(db, user, "更新订单", f"更新订单 {o.order_no}{change_summary}，当前状态: {o.status}", request=request)
     return serialize_order(o)
 
 
 # ==================== 路由：售后管理 ====================
 def serialize_ticket(t: AfterSalesTicket, order: Optional[Order] = None):
+    extra = from_json(t.extra_data)
     order_name = f"{order.first_name} {order.last_name}".strip() if order else ""
     return {
         "id": t.id,
@@ -1062,6 +1159,8 @@ def serialize_ticket(t: AfterSalesTicket, order: Optional[Order] = None):
         "status": t.status,
         "refund_amount": t.refund_amount,
         "admin_note": t.admin_note,
+        "sales_specialist_note": extra.get("sales_specialist_note") or "",
+        "aftersales_specialist_note": extra.get("aftersales_specialist_note") or "",
         "created_at": t.created_at.isoformat(),
     }
 
@@ -1081,6 +1180,7 @@ def list_after_sales(user: User = Depends(get_current_user), db: Session = Depen
 
 @app.post("/api/after-sales")
 def create_after_sales(
+    request: Request,
     order_id: int = Form(...),
     reason: str = Form(...),
     files: List[UploadFile] = File(default=[]),
@@ -1115,7 +1215,7 @@ def create_after_sales(
     db.add(ticket)
     db.commit()
     db.refresh(ticket)
-    log_audit(db, user, "申请售后", f"为订单 {order.order_no} 提交售后 {ticket.ticket_no}")
+    log_audit(db, user, "申请售后", f"为订单 {order.order_no}（{order.first_name} {order.last_name}）提交售后 {ticket.ticket_no}，原因：{ticket.reason[:80]}", request=request)
     return serialize_ticket(ticket, order)
 
 
@@ -1132,7 +1232,7 @@ def list_subaccounts(user: User = Depends(get_current_user), db: Session = Depen
 
 
 @app.post("/api/account/subaccounts")
-def create_subaccount(req: SubAccountCreateReq, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def create_subaccount(req: SubAccountCreateReq, request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if user.role != "customer":
         raise HTTPException(status_code=403, detail="仅客户主账户可创建子账户")
     if db.query(User).filter_by(username=req.username.strip()).first():
@@ -1147,17 +1247,19 @@ def create_subaccount(req: SubAccountCreateReq, user: User = Depends(get_current
     )
     db.add(sub)
     db.commit()
-    log_audit(db, user, "创建子账户", f"创建子账户 {sub.username}")
+    log_audit(db, user, "创建子账户", f"创建子账户 {sub.username}", request=request)
     return {"message": "子账户创建成功", "id": sub.id}
 
 
 @app.get("/api/account/audit-logs")
 def get_audit_logs(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    acc_id = get_account_id(user)
-    logs = db.query(AuditLog).filter_by(account_id=acc_id).order_by(AuditLog.created_at.desc()).limit(100).all()
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="如需查看日志请联系营销专管员")
+    logs = db.query(AuditLog).order_by(AuditLog.created_at.desc()).limit(200).all()
     return [
         {
             "id": l.id,
+            "account_id": l.account_id,
             "operator_username": l.operator_username,
             "action": l.action,
             "detail": l.detail,
@@ -1303,7 +1405,13 @@ def admin_delete_customer(cid: int, admin: User = Depends(require_admin), db: Se
 
 
 @app.post("/api/admin/after-sales/{ticket_id}/review")
-def admin_review_after_sales(ticket_id: int, req: AfterSalesReviewReq, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+def admin_review_after_sales(
+    ticket_id: int,
+    req: AfterSalesReviewReq,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
     ticket = db.query(AfterSalesTicket).filter_by(id=ticket_id).first()
     if not ticket:
         raise HTTPException(status_code=404, detail="售后工单不存在")
@@ -1312,6 +1420,13 @@ def admin_review_after_sales(ticket_id: int, req: AfterSalesReviewReq, admin: Us
 
     ticket.status = req.status
     ticket.admin_note = req.admin_note
+    ex = from_json(ticket.extra_data)
+    if req.sales_specialist_note is not None:
+        ex["sales_specialist_note"] = req.sales_specialist_note.strip()
+    if req.aftersales_specialist_note is not None:
+        ex["aftersales_specialist_note"] = req.aftersales_specialist_note.strip()
+    ticket.extra_data = to_json(ex)
+
     if req.status == "已通过":
         ticket.refund_amount = max(0.0, req.refund_amount)
         if order:
@@ -1331,7 +1446,77 @@ def admin_review_after_sales(ticket_id: int, req: AfterSalesReviewReq, admin: Us
         order.status = "已出行"
 
     db.commit()
+    log_audit(
+        db,
+        admin,
+        "审核售后工单",
+        f"工单 {ticket.ticket_no} 状态更新为 {req.status}，退款 ¥{ticket.refund_amount or 0:.2f}",
+        request=request,
+    )
     return {"message": "售后审核完成"}
+
+
+@app.put("/api/admin/after-sales/{ticket_id}/notes")
+def admin_update_after_sales_notes(
+    ticket_id: int,
+    req: AfterSalesNotesReq,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    ticket = db.query(AfterSalesTicket).filter_by(id=ticket_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="售后工单不存在")
+    ex = from_json(ticket.extra_data)
+    ex["sales_specialist_note"] = (req.sales_specialist_note or "").strip()
+    ex["aftersales_specialist_note"] = (req.aftersales_specialist_note or "").strip()
+    ticket.extra_data = to_json(ex)
+    db.commit()
+    log_audit(
+        db,
+        admin,
+        "更新售后意见",
+        f"工单 {ticket.ticket_no} 已更新营销专管员/售后专管员意见",
+        request=request,
+    )
+    return {"message": "意见已保存", "ticket": serialize_ticket(ticket, db)}
+
+
+@app.get("/api/admin/audit-logs")
+def admin_list_audit_logs(
+    account_id: Optional[int] = None,
+    action: Optional[str] = None,
+    keyword: Optional[str] = None,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    q = db.query(AuditLog)
+    if account_id is not None:
+        q = q.filter(AuditLog.account_id == account_id)
+    if action and action.strip():
+        q = q.filter(AuditLog.action.contains(action.strip()))
+    if keyword and keyword.strip():
+        kw = keyword.strip()
+        q = q.filter(
+            (AuditLog.detail.contains(kw))
+            | (AuditLog.operator_username.contains(kw))
+            | (AuditLog.action.contains(kw))
+        )
+    logs = q.order_by(AuditLog.created_at.desc()).limit(200).all()
+    users = {u.id: u for u in db.query(User).all()}
+    return [
+        {
+            "id": l.id,
+            "account_id": l.account_id,
+            "account_username": users[l.account_id].username if l.account_id in users else f"#{l.account_id}",
+            "account_display_name": users[l.account_id].display_name if l.account_id in users else "",
+            "operator_username": l.operator_username,
+            "action": l.action,
+            "detail": l.detail,
+            "created_at": l.created_at.isoformat(),
+        }
+        for l in logs
+    ]
 
 
 @app.get("/api/admin/announcements")
