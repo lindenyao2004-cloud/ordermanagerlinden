@@ -440,7 +440,11 @@
             </div>
             <div class="panel p-4 md:p-5">
               <div class="text-xs text-[#76838c]">当前储蓄金额</div>
-              <div class="text-2xl md:text-3xl font-semibold tabular mt-1.5 text-[#166534]">¥{{ dashboard.balance }}</div>
+              <div class="text-2xl md:text-3xl font-semibold tabular mt-1.5" :class="(dashboard.balance || 0) < 0 ? 'text-[#b42318]' : 'text-[#166534]'">¥{{ dashboard.balance }}</div>
+              <div class="text-xs text-[#55626b] mt-1.5 flex items-center gap-1">
+                <span>最大待清账</span>
+                <span class="font-semibold text-[#12191e] tabular">¥{{ dashboard.credit_limit || 0 }}</span>
+              </div>
             </div>
           </div>
 
@@ -1440,7 +1444,8 @@
               <input v-model="newCustForm.display_name" placeholder="客户名称" class="field" />
               <input v-model="newCustForm.contact_person" placeholder="营销专管员" class="field" />
               <input v-model="newCustForm.tier_level" placeholder="会员等级（如 黄金会员）" class="field" />
-              <input v-model.number="newCustForm.balance" type="number" step="0.01" placeholder="初始储蓄金额" class="field tabular" />
+              <input v-model.number="newCustForm.balance" type="number" step="0.01" placeholder="初始储蓄金额（可为负数）" class="field tabular" />
+              <input v-model.number="newCustForm.credit_limit" type="number" min="0" step="0.01" placeholder="最大待清账额度（可欠款 ¥）" class="field tabular" />
               <input v-model="newCustForm.custom_sapphire_price" type="number" min="0" step="0.01" placeholder="蓝宝石专属价（留空用默认）" class="field tabular" />
               <input v-model="newCustForm.custom_emerald_price" type="number" min="0" step="0.01" placeholder="绿宝石专属价（留空用默认）" class="field tabular" />
             </div>
@@ -1466,8 +1471,12 @@
                 <input v-model="editingCust.tier_level" class="field" />
               </div>
               <div>
-                <label class="block text-xs text-[#55626b] mb-1">储蓄余额 (¥)</label>
+                <label class="block text-xs text-[#55626b] mb-1">储蓄余额 (¥，可为负数)</label>
                 <input v-model.number="editingCust.balance" type="number" step="0.01" class="field tabular" />
+              </div>
+              <div>
+                <label class="block text-xs text-[#55626b] mb-1">最大待清账 (可欠款 ¥)</label>
+                <input v-model.number="editingCust.credit_limit" type="number" min="0" step="0.01" placeholder="0 表示不可欠款" class="field tabular" />
               </div>
               <div>
                 <label class="block text-xs text-[#55626b] mb-1">蓝宝石专属价（留空用默认 ¥{{ configForm.price_sapphire }}）</label>
@@ -1505,7 +1514,8 @@
                   </div>
                   <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#4d5a63]">
                     <span>营销专管员：{{ c.contact_person || '-' }}</span>
-                    <span class="text-[#166534] font-semibold tabular">余额 ¥{{ c.balance }}</span>
+                    <span class="font-semibold tabular" :class="(c.balance || 0) < 0 ? 'text-[#b42318]' : 'text-[#166534]'">余额 ¥{{ c.balance }}</span>
+                    <span class="tabular text-[#55626b]">最大待清账 ¥{{ c.credit_limit || 0 }}</span>
                     <span class="tabular">蓝宝石 ¥{{ c.effective_prices['蓝宝石'] }}<template v-if="c.custom_sapphire_price !== null">(专属)</template></span>
                     <span class="tabular">绿宝石 ¥{{ c.effective_prices['绿宝石'] }}<template v-if="c.custom_emerald_price !== null">(专属)</template></span>
                   </div>
@@ -1522,7 +1532,7 @@
                 <table class="data-table">
                   <thead>
                     <tr>
-                      <th>ID</th><th>用户名</th><th>名称</th><th>营销专管员</th><th>蓝/绿宝石价</th><th>储蓄余额</th><th>状态</th><th>操作</th>
+                      <th>ID</th><th>用户名</th><th>名称</th><th>营销专管员</th><th>蓝/绿宝石价</th><th>储蓄余额 / 最大待清账</th><th>状态</th><th>操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1535,7 +1545,10 @@
                         <div>蓝：¥{{ c.effective_prices['蓝宝石'] }} <span v-if="c.custom_sapphire_price !== null" class="badge badge-accent">专属</span></div>
                         <div class="mt-0.5">绿：¥{{ c.effective_prices['绿宝石'] }} <span v-if="c.custom_emerald_price !== null" class="badge badge-accent">专属</span></div>
                       </td>
-                      <td class="text-[#166534] font-semibold tabular">¥{{ c.balance }}</td>
+                      <td class="tabular whitespace-nowrap">
+                        <div class="font-semibold" :class="(c.balance || 0) < 0 ? 'text-[#b42318]' : 'text-[#166534]'">¥{{ c.balance }}</div>
+                        <div class="text-xs text-[#76838c] mt-0.5">待清账上限 ¥{{ c.credit_limit || 0 }}</div>
+                      </td>
                       <td>
                         <span class="badge" :class="c.is_active ? 'badge-success' : 'badge-danger'">{{ c.is_active ? '启用' : '停用' }}</span>
                       </td>
@@ -2252,7 +2265,7 @@ createApp({
       adminBalanceLogs: [],
       adminBalanceLogKeyword: '',
       loginForm: { username: '', password: '' },
-      dashboard: { orders_7d: 0, orders_30d: 0, incomplete_count: 0, max_incomplete_orders: 3, tier_level: '', contact_person: '', balance: 0, prices: { '蓝宝石': 0, '绿宝石': 0 }, upcoming_flights: [], pending_items: [], recent_tickets: [] },
+      dashboard: { orders_7d: 0, orders_30d: 0, incomplete_count: 0, max_incomplete_orders: 3, tier_level: '', contact_person: '', balance: 0, credit_limit: 0, prices: { '蓝宝石': 0, '绿宝石': 0 }, upcoming_flights: [], pending_items: [], recent_tickets: [] },
       orders: [], allOrders: [], archivedOrders: [], archivedOrderDetail: null, showOrderForm: false,
       orderForm: { first_name: '', last_name: '', category: '蓝宝石', departure_date: '', departure_location: '', arrival_location: '', airline: '', file: null },
       orderCompressing: false,
@@ -2285,7 +2298,7 @@ createApp({
         adminAttachments: { page: 1, total: 0, total_pages: 1 }
       },
       configForm: { max_incomplete_orders: 3, price_sapphire: 0, price_emerald: 0 },
-      newCustForm: { username: '', password: '', display_name: '', contact_person: '', tier_level: '标准会员', balance: 0, custom_sapphire_price: '', custom_emerald_price: '' },
+      newCustForm: { username: '', password: '', display_name: '', contact_person: '', tier_level: '标准会员', balance: 0, credit_limit: 0, custom_sapphire_price: '', custom_emerald_price: '' },
       editingCust: null,
       annForm: { title: '', content: '' }
     };
@@ -2952,11 +2965,12 @@ createApp({
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             ...this.newCustForm,
+            credit_limit: Math.max(0, Number(this.newCustForm.credit_limit || 0)),
             custom_sapphire_price: parseOptNum(this.newCustForm.custom_sapphire_price),
             custom_emerald_price: parseOptNum(this.newCustForm.custom_emerald_price)
           })
         });
-        this.newCustForm = { username: '', password: '', display_name: '', contact_person: '', tier_level: '标准会员', balance: 0, custom_sapphire_price: '', custom_emerald_price: '' };
+        this.newCustForm = { username: '', password: '', display_name: '', contact_person: '', tier_level: '标准会员', balance: 0, credit_limit: 0, custom_sapphire_price: '', custom_emerald_price: '' };
         await this.loadAdminData();
       });
     },
@@ -2964,6 +2978,7 @@ createApp({
       this.editingCust = {
         ...c,
         contact_person: c.contact_person || '',
+        credit_limit: c.credit_limit !== null && c.credit_limit !== undefined ? c.credit_limit : 0,
         custom_sapphire_price: c.custom_sapphire_price !== null && c.custom_sapphire_price !== undefined ? c.custom_sapphire_price : '',
         custom_emerald_price: c.custom_emerald_price !== null && c.custom_emerald_price !== undefined ? c.custom_emerald_price : '',
         _new_password: ''
@@ -2979,6 +2994,7 @@ createApp({
             contact_person: this.editingCust.contact_person,
             tier_level: this.editingCust.tier_level,
             balance: this.editingCust.balance,
+            credit_limit: Math.max(0, Number(this.editingCust.credit_limit || 0)),
             custom_sapphire_price: parseOptNum(this.editingCust.custom_sapphire_price),
             custom_emerald_price: parseOptNum(this.editingCust.custom_emerald_price),
             is_active: this.editingCust.is_active,

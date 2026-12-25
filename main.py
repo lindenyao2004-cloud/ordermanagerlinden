@@ -507,6 +507,16 @@ def set_system_config(db: Session, key: str, value: str, description: str = ""):
         db.add(SystemConfig(key=key, value=str(value), description=description))
 
 
+def get_credit_limit(account: Optional[User]) -> float:
+    if not account:
+        return 0.0
+    ex = from_json(account.extra_data)
+    try:
+        return round(max(0.0, float(ex.get("credit_limit") or 0.0)), 2)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def get_effective_prices(account: Optional[User], db: Session) -> Dict[str, float]:
     default_sap = get_float_config(db, "price_sapphire", 0.0)
     default_eme = get_float_config(db, "price_emerald", 0.0)
@@ -683,6 +693,7 @@ class AdminCustomerCreateReq(BaseModel):
     contact_person: str = ""
     tier_level: str = "标准会员"
     balance: float = 0.0
+    credit_limit: float = 0.0
     custom_sapphire_price: Optional[float] = None
     custom_emerald_price: Optional[float] = None
     is_active: bool = True
@@ -694,6 +705,7 @@ class AdminCustomerUpdateReq(BaseModel):
     contact_person: Optional[str] = None
     tier_level: Optional[str] = None
     balance: Optional[float] = None
+    credit_limit: Optional[float] = None
     custom_sapphire_price: Optional[float] = None
     custom_emerald_price: Optional[float] = None
     is_active: Optional[bool] = None
@@ -924,6 +936,7 @@ def customer_dashboard(user: User = Depends(get_current_user), db: Session = Dep
         "tier_level": account.tier_level if account else "标准会员",
         "contact_person": (account.contact_person if account else "") or "",
         "balance": round((account.balance if account else 0.0) or 0.0, 2),
+        "credit_limit": get_credit_limit(account),
         "default_prices": {
             "蓝宝石": round(get_float_config(db, "price_sapphire", 0.0), 2),
             "绿宝石": round(get_float_config(db, "price_emerald", 0.0), 2),
@@ -1253,10 +1266,14 @@ def create_order(
 
     if account and order_price > 0:
         current_bal = round(account.balance or 0.0, 2)
-        if current_bal < order_price:
+        credit_limit = get_credit_limit(account)
+        if round(current_bal - order_price, 2) < -credit_limit:
             raise HTTPException(
                 status_code=400,
-                detail=f"账户余额不足（当前 ¥{current_bal:.2f}，本单需 ¥{order_price:.2f}），请联系营销专管员充值后再提交。",
+                detail=(
+                    f"超出最大待清账额度（当前余额 ¥{current_bal:.2f}，本单需 ¥{order_price:.2f}，"
+                    f"最大待清账 ¥{credit_limit:.2f}），请联系营销专管员清账或调整额度后再提交。"
+                ),
             )
 
     attach_path = save_upload_file(attachment, db) if attachment and attachment.filename else ""
@@ -1623,6 +1640,7 @@ def admin_list_customers(admin: User = Depends(require_admin), db: Session = Dep
             "contact_person": c.contact_person or "",
             "tier_level": c.tier_level,
             "balance": round(c.balance or 0.0, 2),
+            "credit_limit": get_credit_limit(c),
             "custom_sapphire_price": round(c.custom_sapphire_price, 2) if c.custom_sapphire_price is not None else None,
             "custom_emerald_price": round(c.custom_emerald_price, 2) if c.custom_emerald_price is not None else None,
             "effective_prices": get_effective_prices(c, db),
@@ -1640,6 +1658,8 @@ def admin_create_customer(req: AdminCustomerCreateReq, admin: User = Depends(req
         raise HTTPException(status_code=400, detail="用户名不能为空")
     if db.query(User).filter_by(username=uname).first():
         raise HTTPException(status_code=400, detail="用户名已存在")
+    ex = dict(req.extra_data or {})
+    ex["credit_limit"] = round(max(0.0, float(req.credit_limit or 0.0)), 2)
     c = User(
         username=uname,
         password_hash=hash_password(req.password),
@@ -1651,7 +1671,7 @@ def admin_create_customer(req: AdminCustomerCreateReq, admin: User = Depends(req
         custom_sapphire_price=round(max(0.0, req.custom_sapphire_price), 2) if req.custom_sapphire_price is not None else None,
         custom_emerald_price=round(max(0.0, req.custom_emerald_price), 2) if req.custom_emerald_price is not None else None,
         is_active=req.is_active,
-        extra_data=to_json(req.extra_data),
+        extra_data=to_json(ex),
     )
     db.add(c)
     db.commit()
@@ -1693,10 +1713,12 @@ def admin_update_customer(cid: int, req: AdminCustomerUpdateReq, admin: User = D
         if len(req.new_password.strip()) < 4:
             raise HTTPException(status_code=400, detail="新密码至少 4 位")
         c.password_hash = hash_password(req.new_password.strip())
+    merged = from_json(c.extra_data)
     if req.extra_data is not None:
-        merged = from_json(c.extra_data)
         merged.update(req.extra_data)
-        c.extra_data = to_json(merged)
+    if req.credit_limit is not None:
+        merged["credit_limit"] = round(max(0.0, float(req.credit_limit)), 2)
+    c.extra_data = to_json(merged)
     db.commit()
     return {"message": "客户信息已更新"}
 
