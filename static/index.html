@@ -217,6 +217,30 @@
     }
     .data-table tbody tr:last-child td { border-bottom: none; }
     .data-table tbody tr:hover { background: #fafbfc; }
+    .data-table-compact { font-size: 0.8125rem; }
+    .data-table-compact thead th { padding: 0.65rem 0.5rem; font-size: 0.75rem; }
+    .data-table-compact tbody td { padding: 0.65rem 0.5rem; }
+    @media (min-width: 1440px) {
+      .data-table-compact thead th { padding: 0.75rem 0.7rem; }
+      .data-table-compact tbody td { padding: 0.75rem 0.7rem; }
+    }
+
+    /* Merged status badge + select dropdown */
+    .status-select {
+      display: inline-block;
+      appearance: auto;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      padding: 0.25rem 0.4rem;
+      font-size: 0.75rem;
+      font-weight: 500;
+      line-height: 1.3;
+      cursor: pointer;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+    }
+    .status-select:hover { filter: brightness(0.97); border-color: rgba(18, 25, 30, 0.16); }
+    .status-select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px rgba(11, 79, 108, 0.14); }
+    .status-select option { background: #ffffff; color: var(--ink); font-weight: 400; }
 
     /* Upload dropzone */
     .dropzone {
@@ -392,8 +416,8 @@
     </aside>
 
     <!-- 主内容区 -->
-    <main class="flex-1 min-w-0 px-4 pt-5 md:px-8 md:pt-7 safe-main-pb">
-      <div class="mx-auto max-w-6xl space-y-5">
+    <main class="flex-1 min-w-0 px-4 pt-5 md:px-6 lg:px-8 md:pt-7 safe-main-pb">
+      <div class="mx-auto max-w-[1600px] space-y-5">
         <!-- 全局上传 / 保存进度条 -->
         <div v-if="uploadState.active" class="panel border-[#c5dbe5] bg-[#f4f9fb] px-4 py-3 text-brand text-sm space-y-2">
           <div class="flex items-center justify-between gap-2">
@@ -1238,7 +1262,7 @@
 
               <!-- 桌面端表格 -->
               <div class="hidden md:block overflow-x-auto">
-                <table class="data-table">
+                <table class="data-table data-table-compact">
                   <thead>
                     <tr>
                       <th>订单号</th>
@@ -1250,24 +1274,23 @@
                       <th>起飞日期</th>
                       <th>常旅客卡号</th>
                       <th>附件</th>
-                      <th>当前状态</th>
-                      <th>修改状态</th>
+                      <th>状态</th>
                       <th>操作</th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr v-for="o in orders" :key="o.id">
-                      <td class="font-mono text-xs tabular text-[#55626b] whitespace-nowrap">{{ o.order_no }}</td>
+                      <td class="font-mono text-[11px] xl:text-xs tabular text-[#55626b] whitespace-nowrap">{{ o.order_no }}</td>
                       <td class="whitespace-nowrap">{{ o.account_name || ('#' + o.account_id) }}</td>
                       <td class="font-medium whitespace-nowrap">{{ o.first_name }} {{ o.last_name }}</td>
                       <td class="whitespace-nowrap">{{ o.category }}</td>
-                      <td class="text-[#4d5a63] whitespace-nowrap">{{ o.airline || '-' }}</td>
+                      <td class="text-[#4d5a63] leading-snug max-w-[140px]">{{ o.airline || '-' }}</td>
                       <td class="whitespace-nowrap">{{ o.departure_location || '-' }} → {{ o.arrival_location || '-' }}</td>
                       <td class="tabular whitespace-nowrap">{{ o.departure_date || '-' }}</td>
                       <td>
-                        <div class="flex items-center gap-1.5">
-                          <input v-model="o._ffn" placeholder="输入常旅客卡号" class="border border-[#cdd4da] rounded-lg px-2 py-1 text-xs font-mono w-32 focus:outline-none focus:border-brand" />
-                          <button @click="adminSaveOrderFFN(o)" class="btn btn-primary btn-sm shrink-0">保存</button>
+                        <div class="flex items-center gap-1">
+                          <input v-model="o._ffn" placeholder="常旅客卡号" class="border border-[#cdd4da] rounded-lg px-2 py-1 text-xs font-mono w-24 xl:w-28 min-w-0 focus:outline-none focus:border-brand" />
+                          <button @click="adminSaveOrderFFN(o)" class="btn btn-primary btn-sm !px-2.5 !min-h-[30px] shrink-0">保存</button>
                         </div>
                       </td>
                       <td class="whitespace-nowrap">
@@ -1275,14 +1298,11 @@
                         <span v-else class="text-[#76838c] text-xs">未上传</span>
                       </td>
                       <td class="whitespace-nowrap">
-                        <span :class="statusCls(o.status)">{{ o.status }}</span>
-                      </td>
-                      <td>
-                        <select :value="o.status" @change="e => adminChangeOrderStatus(o.id, e.target.value)" class="border border-[#cdd4da] rounded-lg px-2 py-1 text-xs bg-white focus:outline-none focus:border-brand">
+                        <select :value="o.status" :title="o.status" @change="e => adminChangeOrderStatus(o.id, e.target.value)" :class="[statusCls(o.status), 'status-select w-[112px] xl:w-[132px] max-w-full']">
                           <option v-for="s in meta.order_statuses" :key="s" :value="s">{{ s }}</option>
                         </select>
                       </td>
-                      <td class="whitespace-nowrap space-x-2">
+                      <td class="whitespace-nowrap space-x-1.5">
                         <button @click="openAdminOrderDetail(o)" class="text-brand hover:underline text-xs font-medium">详情</button>
                         <button @click="adminArchiveOrder(o, true)" class="text-[#12191e] hover:underline text-xs font-medium">归档</button>
                         <button @click="adminHideOrder(o, true)" class="text-[#b42318] hover:underline text-xs font-medium">隐藏</button>
