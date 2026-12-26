@@ -1227,6 +1227,9 @@ def paginate_list(items: list, page: int, page_size: int = 20) -> dict:
 def list_orders(
     status: Optional[str] = Query(default=None),
     airline: Optional[str] = Query(default=None),
+    category: Optional[str] = Query(default=None),
+    account_id: Optional[int] = Query(default=None),
+    archive_type: Optional[str] = Query(default=None),
     keyword: Optional[str] = Query(default=None),
     archived: Optional[str] = Query(default=None),
     page: Optional[int] = Query(default=None, ge=1),
@@ -1237,10 +1240,14 @@ def list_orders(
     q = db.query(Order)
     if user.role != "admin":
         q = q.filter(Order.account_id == get_account_id(user))
+    elif account_id is not None:
+        q = q.filter(Order.account_id == account_id)
     if status:
         q = q.filter(Order.status == status)
     if airline:
         q = q.filter(Order.airline == airline)
+    if category:
+        q = q.filter(Order.category == category)
     if keyword:
         kw = f"%{keyword.strip()}%"
         q = q.filter(
@@ -1254,7 +1261,20 @@ def list_orders(
     raw_orders = q.order_by(Order.created_at.desc()).all()
     if user.role == "admin":
         if archived == "true":
-            raw_orders = [o for o in raw_orders if (lambda ex: ex.get("is_archived") or ex.get("admin_archived") or ex.get("is_hidden"))(from_json(o.extra_data))]
+            def _match_arch(ex: dict) -> bool:
+                is_hid = bool(ex.get("is_hidden"))
+                is_adm = bool(ex.get("admin_archived"))
+                is_cus = bool(ex.get("is_archived"))
+                if not (is_hid or is_adm or is_cus):
+                    return False
+                if archive_type == "hidden":
+                    return is_hid
+                if archive_type == "admin_archived":
+                    return is_adm and not is_hid
+                if archive_type == "customer_archived":
+                    return is_cus and not is_adm and not is_hid
+                return True
+            raw_orders = [o for o in raw_orders if _match_arch(from_json(o.extra_data))]
         elif archived == "false":
             raw_orders = [o for o in raw_orders if not (lambda ex: ex.get("is_archived") or ex.get("admin_archived") or ex.get("is_hidden"))(from_json(o.extra_data))]
     else:
@@ -2241,12 +2261,37 @@ def admin_update_config(req: ConfigUpdateReq, admin: User = Depends(require_admi
 
 @app.get("/api/admin/alerts")
 def admin_list_alerts(
+    username: Optional[str] = Query(default=None),
+    keyword: Optional[str] = Query(default=None),
+    date_from: Optional[str] = Query(default=None),
+    date_to: Optional[str] = Query(default=None),
     page: Optional[int] = Query(default=None, ge=1),
     page_size: int = Query(default=20, ge=1, le=20),
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     q = db.query(SecurityAlert)
+    if username and username.strip():
+        q = q.filter(SecurityAlert.username.like(f"%{username.strip()}%"))
+    if keyword and keyword.strip():
+        kw = f"%{keyword.strip()}%"
+        q = q.filter(
+            (SecurityAlert.username.like(kw))
+            | (SecurityAlert.target_resource.like(kw))
+            | (SecurityAlert.detail.like(kw))
+        )
+    if date_from and date_from.strip():
+        try:
+            dt_from = datetime.strptime(date_from.strip(), "%Y-%m-%d")
+            q = q.filter(SecurityAlert.created_at >= dt_from)
+        except ValueError:
+            pass
+    if date_to and date_to.strip():
+        try:
+            dt_to = datetime.strptime(date_to.strip(), "%Y-%m-%d").replace(hour=23, minute=59, second=59, microsecond=999999)
+            q = q.filter(SecurityAlert.created_at <= dt_to)
+        except ValueError:
+            pass
     def _ser(a):
         return {
             "id": a.id,
