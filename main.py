@@ -1476,6 +1476,8 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
             raise HTTPException(status_code=404, detail="订单不存在")
 
     old_status = o.status
+    old_category = (o.category or "").strip()
+    old_price = round(float(o.price or 0.0), 2)
     allowed_fields = set(get_order_editable_fields(o))
     changed_labels = []
 
@@ -1505,6 +1507,53 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
                 detail=f"管理员已限制本订单修改以下信息：{'、'.join(locked_attempts)}，如需修改请联系营销专管员",
             )
 
+    if req.price is not None and user.role != "admin":
+        record_security_alert(db, user, f"PUT /api/orders/{order_id}", f"非管理员 [{user.username}] 尝试修改订单 {o.order_no} 价格", request=request)
+        raise HTTPException(status_code=403, detail="订单价格仅支持由管理员修改")
+
+    new_category = None
+    if req.category is not None and (user.role == "admin" or "category" in allowed_fields):
+        candidate_cat = req.category.strip()
+        if candidate_cat != old_category:
+            if candidate_cat not in ("蓝宝石", "绿宝石"):
+                raise HTTPException(status_code=400, detail="无效的订单类别，仅支持：蓝宝石、绿宝石")
+            new_category = candidate_cat
+
+    account = db.query(User).filter_by(id=o.account_id).first()
+    new_price = old_price
+    price_change_reason_prefix = None
+
+    if new_category is not None:
+        prices = get_effective_prices(account, db)
+        admin_explicit_price = (
+            user.role == "admin"
+            and req.price is not None
+            and round(max(0.0, float(req.price)), 2) != old_price
+        )
+        if admin_explicit_price:
+            new_price = round(max(0.0, float(req.price)), 2)
+        else:
+            new_price = round(float(prices.get(new_category, 0.0)), 2)
+        price_change_reason_prefix = f"修改订单 {o.order_no} 类别 ({old_category}→{new_category})"
+    elif user.role == "admin" and req.price is not None:
+        candidate_price = round(max(0.0, float(req.price)), 2)
+        if candidate_price != old_price:
+            new_price = candidate_price
+            price_change_reason_prefix = f"调整订单 {o.order_no} 价格 (¥{old_price:.2f}→¥{new_price:.2f})"
+
+    price_diff = round(new_price - old_price, 2)
+    if account and price_diff > 0 and user.role != "admin":
+        current_bal = round(account.balance or 0.0, 2)
+        credit_limit = get_credit_limit(account)
+        if round(current_bal - price_diff, 2) < -credit_limit:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"超出最大待清账额度（当前余额 ¥{current_bal:.2f}，变更类别需补差价 ¥{price_diff:.2f}，"
+                    f"最大待清账 ¥{credit_limit:.2f}），请联系营销专管员清账或调整额度后再修改。"
+                ),
+            )
+
     for field in CUSTOMER_EDITABLE_FIELDS:
         if field in ("note", "attachment"):
             continue
@@ -1526,11 +1575,22 @@ def update_order(order_id: int, req: OrderUpdateReq, request: Request, user: Use
             changed_labels.append(f"常旅客卡号: {o.frequent_flyer_no or '空'}→{new_ffn or '空'}")
         o.frequent_flyer_no = new_ffn
 
-    if req.price is not None:
-        if user.role != "admin":
-            record_security_alert(db, user, f"PUT /api/orders/{order_id}", f"非管理员 [{user.username}] 尝试修改订单 {o.order_no} 价格", request=request)
-            raise HTTPException(status_code=403, detail="订单价格仅支持由管理员修改")
-        o.price = round(max(0.0, float(req.price)), 2)
+    if price_diff != 0:
+        o.price = new_price
+        changed_labels.append(f"价格: ¥{old_price:.2f}→¥{new_price:.2f}")
+        if account:
+            account.balance = round((account.balance or 0.0) - price_diff, 2)
+            action_text = "补差价扣款" if price_diff > 0 else "退还差价"
+            reason = f"{price_change_reason_prefix or f'修改订单 {o.order_no}'} {action_text}"
+            db.add(
+                BalanceLog(
+                    account_id=account.id,
+                    change_amount=-price_diff,
+                    balance_after=account.balance,
+                    reason=reason,
+                )
+            )
+            changed_labels.append(f"余额变动: {-price_diff:+.2f}")
 
     if req.extra_data is not None:
         safe_extra = dict(req.extra_data)

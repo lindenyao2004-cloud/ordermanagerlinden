@@ -2147,6 +2147,7 @@
           <div>
             <label class="block text-xs text-[#55626b] mb-1">订单价格 (¥)</label>
             <input v-model.number="adminOrderDetail.price" type="number" min="0" step="0.01" class="field tabular" />
+            <p class="mt-1 text-[11px] text-[#76838c]">若修改类别或价格，保存时将自动按差价同步调整客户余额与流水。</p>
           </div>
           <div>
             <label class="block text-xs text-[#55626b] mb-1">航空公司</label>
@@ -3313,6 +3314,8 @@ createApp({
       const allKeys = this.editableFieldOptions.map(i => i.key);
       this.customerOrderEdit = {
         ...o,
+        _origCategory: o.category,
+        _origPrice: Number(o.price || 0),
         editable_fields: Array.isArray(o.editable_fields) ? [...o.editable_fields] : allKeys
       };
     },
@@ -3361,7 +3364,8 @@ createApp({
           body: JSON.stringify(payload)
         });
         this.customerOrderEdit = null;
-        await Promise.all([this.loadOrders(), this.loadAllOrders(), this.loadDashboard()]);
+        this.clearGetCooldowns();
+        await Promise.all([this.loadOrders(), this.loadAllOrders(), this.loadDashboard(), this.loadBalanceLogs()]);
       });
     },
     async adminSaveOrderDetail() {
@@ -3387,7 +3391,8 @@ createApp({
           })
         });
         this.adminOrderDetail = null;
-        await Promise.all([this.loadOrders(), this.loadAdminAuditLogs()]);
+        this.clearGetCooldowns();
+        await Promise.all([this.loadOrders(), this.loadAdminAuditLogs(), this.loadAdminData()]);
       });
     },
     async saveTicketNotes(t) {
