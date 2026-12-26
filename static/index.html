@@ -445,6 +445,21 @@
             <button @click="tab='orders'; showOrderForm=true" class="btn btn-primary btn-sm shrink-0">新建订单</button>
           </div>
 
+          <!-- 待完成事项（置顶） -->
+          <div class="panel p-4 md:p-5">
+            <div class="flex items-center justify-between gap-2 mb-3">
+              <h2 class="font-semibold text-[15px]">待完成事项</h2>
+              <span class="text-xs text-[#76838c] tabular">待完善 {{ dashboard.incomplete_count }} / 上限 {{ dashboard.max_incomplete_orders }}</span>
+            </div>
+            <div v-if="!dashboard.pending_items.length" class="text-sm text-[#76838c] py-3">暂无待完成事项</div>
+            <ul v-else class="space-y-2.5 text-sm">
+              <li v-for="(item, idx) in dashboard.pending_items" :key="idx" class="p-3.5 rounded-xl bg-[#fef6e6] border border-[#f6dfa8]">
+                <div class="font-medium text-[#7a470e]">{{ item.type }} · {{ item.title }}</div>
+                <div class="text-xs text-[#9a5b13] mt-1 tabular">{{ item.ref_no }} — {{ item.desc }}</div>
+              </li>
+            </ul>
+          </div>
+
           <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
             <div class="panel p-4 md:p-5">
               <div class="text-xs text-[#76838c]">近一周订单量</div>
@@ -466,30 +481,27 @@
                 <span class="font-semibold text-[#12191e] tabular">¥{{ dashboard.credit_limit || 0 }}</span>
               </div>
             </div>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
-            <div class="panel p-4 md:p-5 flex items-center justify-between gap-3">
-              <div>
-                <div class="text-xs text-[#76838c]">蓝宝石默认价格</div>
-                <div class="text-xl md:text-2xl font-semibold tabular mt-1 text-[#12191e]">¥{{ (dashboard.default_prices && dashboard.default_prices['蓝宝石'] != null) ? dashboard.default_prices['蓝宝石'] : (meta.price_sapphire || 0) }}</div>
-                <div class="text-xs text-[#55626b] mt-1.5 flex items-center gap-1.5">
-                  <span>代理价格</span>
-                  <span class="font-semibold text-brand tabular">¥{{ effectiveOrderPrices['蓝宝石'] }}</span>
-                </div>
+            <div class="panel p-4 md:p-5">
+              <div class="flex items-center justify-between gap-1.5">
+                <span class="text-xs text-[#76838c] truncate">蓝宝石默认价格</span>
+                <span class="badge badge-accent shrink-0">蓝宝石</span>
               </div>
-              <span class="badge badge-accent shrink-0">蓝宝石</span>
+              <div class="text-2xl md:text-3xl font-semibold tabular mt-1.5 tracking-tight text-[#12191e]">¥{{ (dashboard.default_prices && dashboard.default_prices['蓝宝石'] != null) ? dashboard.default_prices['蓝宝石'] : (meta.price_sapphire || 0) }}</div>
+              <div class="text-xs text-[#55626b] mt-1.5 flex items-center gap-1.5">
+                <span>代理价格</span>
+                <span class="font-semibold text-brand tabular">¥{{ effectiveOrderPrices['蓝宝石'] }}</span>
+              </div>
             </div>
-            <div class="panel p-4 md:p-5 flex items-center justify-between gap-3">
-              <div>
-                <div class="text-xs text-[#76838c]">绿宝石默认价格</div>
-                <div class="text-xl md:text-2xl font-semibold tabular mt-1 text-[#12191e]">¥{{ (dashboard.default_prices && dashboard.default_prices['绿宝石'] != null) ? dashboard.default_prices['绿宝石'] : (meta.price_emerald || 0) }}</div>
-                <div class="text-xs text-[#55626b] mt-1.5 flex items-center gap-1.5">
-                  <span>代理价格</span>
-                  <span class="font-semibold text-[#166534] tabular">¥{{ effectiveOrderPrices['绿宝石'] }}</span>
-                </div>
+            <div class="panel p-4 md:p-5">
+              <div class="flex items-center justify-between gap-1.5">
+                <span class="text-xs text-[#76838c] truncate">绿宝石默认价格</span>
+                <span class="badge badge-success shrink-0">绿宝石</span>
               </div>
-              <span class="badge badge-success shrink-0">绿宝石</span>
+              <div class="text-2xl md:text-3xl font-semibold tabular mt-1.5 tracking-tight text-[#12191e]">¥{{ (dashboard.default_prices && dashboard.default_prices['绿宝石'] != null) ? dashboard.default_prices['绿宝石'] : (meta.price_emerald || 0) }}</div>
+              <div class="text-xs text-[#55626b] mt-1.5 flex items-center gap-1.5">
+                <span>代理价格</span>
+                <span class="font-semibold text-[#166534] tabular">¥{{ effectiveOrderPrices['绿宝石'] }}</span>
+              </div>
             </div>
           </div>
 
@@ -593,34 +605,18 @@
             </template>
           </div>
 
-          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div class="panel p-4 md:p-5">
-              <div class="flex items-center justify-between gap-2 mb-3">
-                <h2 class="font-semibold text-[15px]">待完成事项</h2>
-                <span class="text-xs text-[#76838c] tabular">待完善 {{ dashboard.incomplete_count }} / 上限 {{ dashboard.max_incomplete_orders }}</span>
-              </div>
-              <div v-if="!dashboard.pending_items.length" class="text-sm text-[#76838c] py-3">暂无待完成事项</div>
-              <ul v-else class="space-y-2.5 text-sm">
-                <li v-for="(item, idx) in dashboard.pending_items" :key="idx" class="p-3.5 rounded-xl bg-[#fef6e6] border border-[#f6dfa8]">
-                  <div class="font-medium text-[#7a470e]">{{ item.type }} · {{ item.title }}</div>
-                  <div class="text-xs text-[#9a5b13] mt-1 tabular">{{ item.ref_no }} — {{ item.desc }}</div>
-                </li>
-              </ul>
-            </div>
-
-            <div class="panel p-4 md:p-5">
-              <h2 class="font-semibold text-[15px] mb-3">近期售后进度</h2>
-              <div v-if="!dashboard.recent_tickets.length" class="text-sm text-[#76838c] py-3">暂无售后记录</div>
-              <ul v-else class="space-y-2.5 text-sm">
-                <li v-for="t in dashboard.recent_tickets" :key="t.id" class="p-3.5 rounded-xl bg-[#f9fafb] border border-[#eef1f3] flex justify-between items-center gap-3">
-                  <div class="min-w-0">
-                    <div class="font-medium tabular truncate">{{ t.ticket_no }}<template v-if="t.order_no"> · {{ t.order_no }}</template></div>
-                    <div class="text-xs text-[#76838c] mt-0.5 tabular"><template v-if="t.order_name">{{ t.order_name }} · </template>退款金额：¥{{ t.refund_amount }}</div>
-                  </div>
-                  <span :class="statusCls(t.status)" class="shrink-0">{{ t.status }}</span>
-                </li>
-              </ul>
-            </div>
+          <div class="panel p-4 md:p-5">
+            <h2 class="font-semibold text-[15px] mb-3">近期售后进度</h2>
+            <div v-if="!dashboard.recent_tickets.length" class="text-sm text-[#76838c] py-3">暂无售后记录</div>
+            <ul v-else class="space-y-2.5 text-sm">
+              <li v-for="t in dashboard.recent_tickets" :key="t.id" class="p-3.5 rounded-xl bg-[#f9fafb] border border-[#eef1f3] flex justify-between items-center gap-3">
+                <div class="min-w-0">
+                  <div class="font-medium tabular truncate">{{ t.ticket_no }}<template v-if="t.order_no"> · {{ t.order_no }}</template></div>
+                  <div class="text-xs text-[#76838c] mt-0.5 tabular"><template v-if="t.order_name">{{ t.order_name }} · </template>退款金额：¥{{ t.refund_amount }}</div>
+                </div>
+                <span :class="statusCls(t.status)" class="shrink-0">{{ t.status }}</span>
+              </li>
+            </ul>
           </div>
         </section>
 
