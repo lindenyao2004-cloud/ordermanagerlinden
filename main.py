@@ -297,6 +297,15 @@ class UploadedFile(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class AirportAlert(Base):
+    __tablename__ = "airport_alerts"
+    id = Column(Integer, primary_key=True, index=True)
+    airport_code = Column(String(64), default="")
+    content = Column(Text, nullable=False)
+    created_by = Column(String(64), default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 Base.metadata.create_all(bind=engine)
 
 
@@ -764,6 +773,11 @@ class AdminBalanceAdjustReq(BaseModel):
     reason: str = ""
 
 
+class AirportAlertCreateReq(BaseModel):
+    airport_code: str = ""
+    content: str
+
+
 # ==================== 路由：首页与元数据 ====================
 @app.get("/")
 def serve_index():
@@ -989,6 +1003,10 @@ def customer_dashboard(user: User = Depends(get_current_user), db: Session = Dep
         },
         "prices": get_effective_prices(account or user, db),
         "upcoming_flights": upcoming_flights,
+        "airport_alerts": [
+            serialize_airport_alert(a)
+            for a in db.query(AirportAlert).order_by(AirportAlert.created_at.desc()).all()
+        ],
         "pending_items": pending_items,
         "recent_tickets": [
             {
@@ -1004,6 +1022,65 @@ def customer_dashboard(user: User = Depends(get_current_user), db: Session = Dep
             if t.order_id in visible_order_map
         ],
     }
+
+
+# ==================== 路由：机场告警 ====================
+def serialize_airport_alert(a: AirportAlert):
+    return {
+        "id": a.id,
+        "airport_code": a.airport_code or "",
+        "content": a.content or "",
+        "created_by": a.created_by or "",
+        "created_at": a.created_at.isoformat(),
+    }
+
+
+@app.get("/api/airport-alerts")
+def list_airport_alerts(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    items = db.query(AirportAlert).order_by(AirportAlert.created_at.desc()).all()
+    return [serialize_airport_alert(a) for a in items]
+
+
+@app.post("/api/admin/airport-alerts")
+def admin_create_airport_alert(
+    req: AirportAlertCreateReq,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    content = (req.content or "").strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="告警内容不能为空")
+    airport_code = (req.airport_code or "").strip()
+    item = AirportAlert(
+        airport_code=airport_code,
+        content=content,
+        created_by=admin.username,
+    )
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    label = f"【{airport_code}】" if airport_code else ""
+    log_audit(db, admin, "发布机场告警", f"发布机场告警 {label}{content[:80]}", request=request)
+    return serialize_airport_alert(item)
+
+
+@app.delete("/api/admin/airport-alerts/{alert_id}")
+def admin_delete_airport_alert(
+    alert_id: int,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    item = db.query(AirportAlert).filter_by(id=alert_id).first()
+    if not item:
+        raise HTTPException(status_code=404, detail="机场告警不存在")
+    label = f"【{item.airport_code}】" if item.airport_code else ""
+    preview = (item.content or "")[:80]
+    db.delete(item)
+    db.commit()
+    log_audit(db, admin, "删除机场告警", f"删除机场告警 {label}{preview}", request=request)
+    return {"message": "已删除机场告警"}
 
 
 # ==================== 路由：强制公告（确认一次即不再弹出，支持置顶与撤回） ====================

@@ -372,6 +372,10 @@
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z"/></svg>
             公告管理
           </button>
+          <button @click="tab='admin_airport_alerts'" :class="navCls('admin_airport_alerts')">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/></svg>
+            机场告警
+          </button>
           <button @click="tab='admin_alerts'" :class="navCls('admin_alerts')">
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
             安全告警中心
@@ -487,6 +491,33 @@
               </div>
               <span class="badge badge-success shrink-0">绿宝石</span>
             </div>
+          </div>
+
+          <!-- 机场告警 -->
+          <div class="panel overflow-hidden" :class="(dashboard.airport_alerts && dashboard.airport_alerts.length) ? 'border-[#f7c9c5]' : ''">
+            <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3.5 md:px-5 border-b" :class="(dashboard.airport_alerts && dashboard.airport_alerts.length) ? 'border-[#f7c9c5] bg-[#fef3f2]' : 'border-[#eef1f3]'">
+              <div class="flex items-center gap-2">
+                <svg class="w-4 h-4 shrink-0" :class="(dashboard.airport_alerts && dashboard.airport_alerts.length) ? 'text-[#b42318]' : 'text-[#76838c]'" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
+                <h2 class="font-semibold text-[15px]" :class="(dashboard.airport_alerts && dashboard.airport_alerts.length) ? 'text-[#911c13]' : 'text-[#12191e]'">机场告警</h2>
+                <span class="badge tabular" :class="(dashboard.airport_alerts && dashboard.airport_alerts.length) ? 'badge-danger' : 'badge-muted'">{{ (dashboard.airport_alerts || []).length }}</span>
+              </div>
+              <span class="text-xs text-[#76838c]">台湾时间 (UTC+8)</span>
+            </div>
+            <div v-if="!(dashboard.airport_alerts && dashboard.airport_alerts.length)" class="px-5 py-6 text-center text-sm text-[#76838c]">
+              暂无机场告警
+            </div>
+            <ul v-else class="divide-y divide-[#eef1f3]">
+              <li v-for="a in dashboard.airport_alerts" :key="`aa-${a.id}`" class="px-4 py-3.5 md:px-5 space-y-1">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span v-if="a.airport_code" class="badge badge-danger shrink-0">{{ a.airport_code }}</span>
+                    <span v-else class="badge badge-warn shrink-0">告警</span>
+                  </div>
+                  <span class="text-xs tabular text-[#76838c] shrink-0">{{ fmtTW(a.created_at) }}</span>
+                </div>
+                <div class="text-sm text-[#12191e] whitespace-pre-wrap leading-relaxed">{{ a.content }}</div>
+              </li>
+            </ul>
           </div>
 
           <!-- 等待飞行 / 即将飞行的订单 -->
@@ -800,7 +831,7 @@
                     <div><span class="text-[#76838c]">类别：</span>{{ o.category }}</div>
                     <div><span class="text-[#76838c]">起飞：</span><span class="tabular">{{ o.departure_date || '-' }}</span></div>
                     <div class="col-span-2"><span class="text-[#76838c]">行程：</span>{{ o.departure_location || '-' }} → {{ o.arrival_location || '-' }}</div>
-                    <div class="col-span-2"><span class="text-[#76838c]">归档时间：</span><span class="tabular">{{ (o.archived_at || '').slice(0,19).replace('T',' ') || '-' }}</span></div>
+                    <div class="col-span-2"><span class="text-[#76838c]">归档时间：</span><span class="tabular">{{ fmtTW(o.archived_at) }}</span></div>
                   </div>
                   <button @click="openArchivedOrderDetail(o)" class="btn btn-soft btn-sm w-full">查看全部详情</button>
                 </div>
@@ -829,7 +860,7 @@
                       <td class="font-mono text-xs tabular">{{ o.frequent_flyer_no || '-' }}</td>
                       <td>{{ o.departure_location || '-' }} → {{ o.arrival_location || '-' }}</td>
                       <td class="tabular">{{ o.departure_date || '-' }}</td>
-                      <td class="text-xs tabular text-[#76838c] whitespace-nowrap">{{ (o.archived_at || '').slice(0,19).replace('T',' ') || '-' }}</td>
+                      <td class="text-xs tabular text-[#76838c] whitespace-nowrap">{{ fmtTW(o.archived_at) }}</td>
                       <td class="whitespace-nowrap">
                         <button @click="openArchivedOrderDetail(o)" class="text-brand hover:underline text-xs font-medium">查看全部详情</button>
                       </td>
@@ -1023,8 +1054,8 @@
               <div class="text-sm text-[#4d5a63] whitespace-pre-wrap leading-relaxed">{{ a.content }}</div>
               <div class="pt-2 border-t border-[#eef1f3] flex flex-wrap items-center justify-between gap-2 text-xs text-[#76838c]">
                 <div class="flex flex-wrap gap-x-4 gap-y-1">
-                  <span class="tabular">发布日期：{{ (a.created_at || '').slice(0,19).replace('T',' ') || '-' }}</span>
-                  <span v-if="a.acknowledged_at" class="tabular text-[#166534]">同意日期：{{ a.acknowledged_at.slice(0,19).replace('T',' ') }}</span>
+                  <span class="tabular">发布日期：{{ fmtTW(a.created_at) }}</span>
+                  <span v-if="a.acknowledged_at" class="tabular text-[#166534]">同意日期：{{ fmtTW(a.acknowledged_at) }}</span>
                   <span v-else class="text-[#9a5b13]">尚未确认同意</span>
                 </div>
                 <button v-if="!a.acknowledged_at" @click="ackAnnouncement(a.id)" class="btn btn-primary btn-sm">我已阅读并确认</button>
@@ -1091,7 +1122,7 @@
                     <span class="text-xs tabular text-[#55626b]">变动后 ¥{{ b.balance_after }}</span>
                   </div>
                   <div class="text-xs text-[#12191e]">{{ b.reason || '-' }}</div>
-                  <div class="text-[11px] tabular text-[#76838c]">{{ (b.created_at || '').slice(0,19).replace('T',' ') }}</div>
+                  <div class="text-[11px] tabular text-[#76838c]">{{ fmtTW(b.created_at) }}</div>
                 </div>
               </div>
               <div class="hidden md:block overflow-x-auto">
@@ -1106,7 +1137,7 @@
                   </thead>
                   <tbody>
                     <tr v-for="b in balanceLogs" :key="b.id">
-                      <td class="text-xs tabular text-[#76838c] whitespace-nowrap">{{ (b.created_at || '').slice(0,19).replace('T',' ') }}</td>
+                      <td class="text-xs tabular text-[#76838c] whitespace-nowrap">{{ fmtTW(b.created_at) }}</td>
                       <td class="font-semibold tabular whitespace-nowrap" :class="b.change_amount >= 0 ? 'text-[#166534]' : 'text-[#b42318]'">
                         {{ b.change_amount >= 0 ? '+' : '' }}¥{{ b.change_amount }}
                       </td>
@@ -1306,7 +1337,7 @@
                     <div><span class="text-[#76838c]">类别：</span>{{ o.category }}</div>
                     <div><span class="text-[#76838c]">起飞：</span><span class="tabular">{{ o.departure_date || '-' }}</span></div>
                     <div class="col-span-2"><span class="text-[#76838c]">行程：</span>{{ o.departure_location || '-' }} → {{ o.arrival_location || '-' }}</div>
-                    <div class="col-span-2"><span class="text-[#76838c]">时间：</span><span class="tabular">{{ ((o.is_hidden ? o.hidden_at : (o.admin_archived ? o.admin_archived_at : o.archived_at)) || '').slice(0,19).replace('T',' ') || '-' }}</span> ({{ (o.is_hidden ? o.hidden_by : (o.admin_archived ? o.admin_archived_by : o.archived_by)) || '-' }})</div>
+                    <div class="col-span-2"><span class="text-[#76838c]">时间：</span><span class="tabular">{{ fmtTW(o.is_hidden ? o.hidden_at : (o.admin_archived ? o.admin_archived_at : o.archived_at)) }}</span> ({{ (o.is_hidden ? o.hidden_by : (o.admin_archived ? o.admin_archived_by : o.archived_by)) || '-' }})</div>
                   </div>
                   <div class="flex flex-wrap gap-2">
                     <button @click="openArchivedOrderDetail(o)" class="btn btn-soft btn-sm flex-1">查看全部详情</button>
@@ -1347,7 +1378,7 @@
                         <span v-else-if="o.admin_archived" class="badge badge-warn">仅管理员归档</span>
                         <span v-else class="badge badge-muted">客户归档</span>
                       </td>
-                      <td class="text-xs tabular text-[#76838c] whitespace-nowrap">{{ ((o.is_hidden ? o.hidden_at : (o.admin_archived ? o.admin_archived_at : o.archived_at)) || '').slice(0,19).replace('T',' ') || '-' }}</td>
+                      <td class="text-xs tabular text-[#76838c] whitespace-nowrap">{{ fmtTW(o.is_hidden ? o.hidden_at : (o.admin_archived ? o.admin_archived_at : o.archived_at)) }}</td>
                       <td class="whitespace-nowrap space-x-2">
                         <button @click="openArchivedOrderDetail(o)" class="text-brand hover:underline text-xs font-medium">查看全部详情</button>
                         <button v-if="o.is_hidden" @click="adminHideOrder(o, false)" class="text-[#166534] hover:underline text-xs font-medium">取消隐藏</button>
@@ -1602,11 +1633,44 @@
                   <span class="badge" :class="a.is_active ? 'badge-success' : 'badge-muted'">{{ a.is_active ? '生效中' : '已撤回' }}</span>
                 </div>
                 <div class="text-[#4d5a63] whitespace-pre-wrap leading-relaxed">{{ a.content }}</div>
-                <div class="text-xs text-[#76838c] tabular">发布日期：{{ (a.created_at || '').slice(0,19).replace('T',' ') || '-' }}</div>
+                <div class="text-xs text-[#76838c] tabular">发布日期：{{ fmtTW(a.created_at) }}</div>
               </div>
               <div v-if="a.is_active" class="flex items-center gap-2 shrink-0">
                 <button @click="pinAnnouncement(a, !a.is_pinned)" class="btn btn-soft btn-sm">{{ a.is_pinned ? '取消置顶' : '置顶' }}</button>
                 <button @click="revokeAnnouncement(a.id)" class="btn btn-warn btn-sm">撤回公告</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== 管理员：机场告警管理 ==================== -->
+        <section v-if="tab==='admin_airport_alerts'" class="space-y-5">
+          <div class="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h1 class="text-xl md:text-2xl font-semibold tracking-tight">机场告警管理</h1>
+              <p class="mt-0.5 text-sm text-[#55626b]">发布或删除机场告警，客户登录首页后将直接看到最新告警（时间按台湾时间 UTC+8 显示）</p>
+            </div>
+            <button @click="loadAirportAlerts" class="btn btn-soft btn-sm">刷新</button>
+          </div>
+          <form @submit.prevent="createAirportAlert" class="panel p-4 md:p-5 space-y-3 max-w-xl">
+            <input v-model="airportAlertForm.airport_code" placeholder="机场代码 / 名称（可选，如 TPE / HKG / 东京羽田）" class="field" />
+            <textarea v-model="airportAlertForm.content" required rows="3" placeholder="请输入机场告警内容" class="field"></textarea>
+            <button type="submit" :disabled="uploadState.active" class="btn btn-primary w-full sm:w-auto">发布机场告警</button>
+          </form>
+          <div v-if="!airportAlerts.length" class="panel p-8 text-center text-sm text-[#76838c]">暂无机场告警</div>
+          <div v-else class="space-y-2.5">
+            <div v-for="a in airportAlerts" :key="a.id" class="panel p-4 text-sm flex flex-col sm:flex-row sm:justify-between sm:items-start gap-3 border-[#f7c9c5]">
+              <div class="min-w-0 space-y-1.5">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span v-if="a.airport_code" class="badge badge-danger">{{ a.airport_code }}</span>
+                  <span v-else class="badge badge-warn">机场告警</span>
+                  <span class="text-xs text-[#76838c] tabular">{{ fmtTW(a.created_at) }}</span>
+                  <span v-if="a.created_by" class="text-xs text-[#76838c]">发布人：{{ a.created_by }}</span>
+                </div>
+                <div class="text-[#12191e] whitespace-pre-wrap leading-relaxed">{{ a.content }}</div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button @click="deleteAirportAlert(a)" class="btn btn-danger btn-sm">删除告警</button>
               </div>
             </div>
           </div>
@@ -1626,7 +1690,7 @@
             <div v-for="al in adminAlerts" :key="al.id" class="rounded-xl bg-[#fef3f2] border border-[#f7c9c5] p-4 text-sm space-y-1">
               <div class="font-semibold text-[#911c13]">账号：{{ al.username }} · 目标：{{ al.target_resource }}</div>
               <div class="text-[#b42318]">{{ al.detail }}</div>
-              <div class="text-xs tabular text-[#b42318]/75">{{ al.created_at.slice(0,19).replace('T',' ') }}</div>
+              <div class="text-xs tabular text-[#b42318]/75">{{ fmtTW(al.created_at) }}</div>
             </div>
           </div>
           <div v-if="pages.adminAlerts.total > 0" class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 panel rounded-xl text-xs text-[#55626b]">
@@ -1664,7 +1728,7 @@
                 <div v-for="l in adminAuditLogs" :key="`mal-${l.id}`" class="p-4 space-y-1.5 text-sm">
                   <div class="flex items-start justify-between gap-2">
                     <span class="font-medium text-[#12191e]">{{ l.action }}</span>
-                    <span class="text-[11px] tabular text-[#76838c] shrink-0">{{ l.created_at.slice(0,19).replace('T',' ') }}</span>
+                    <span class="text-[11px] tabular text-[#76838c] shrink-0">{{ fmtTW(l.created_at) }}</span>
                   </div>
                   <div class="text-xs text-[#55626b]">
                     账户：<span class="font-medium text-[#12191e]">{{ l.account_display_name || l.account_username }}</span> ({{ l.account_username }}) · 操作人：{{ l.operator_username }}
@@ -1685,7 +1749,7 @@
                   </thead>
                   <tbody>
                     <tr v-for="l in adminAuditLogs" :key="l.id">
-                      <td class="text-xs tabular text-[#76838c] whitespace-nowrap">{{ l.created_at.slice(0,19).replace('T',' ') }}</td>
+                      <td class="text-xs tabular text-[#76838c] whitespace-nowrap">{{ fmtTW(l.created_at) }}</td>
                       <td class="whitespace-nowrap">
                         <div class="font-medium text-[#12191e]">{{ l.account_display_name || l.account_username }}</div>
                         <div class="text-[11px] font-mono text-[#76838c]">{{ l.account_username }}</div>
@@ -1765,7 +1829,7 @@
                         </a>
                       </div>
                       <div class="text-xs text-[#4d5a63] space-y-1 bg-[#f6f7f5] rounded-lg p-2.5">
-                        <div><span class="text-[#76838c]">递交日期：</span><span class="tabular">{{ (a.created_at || '').slice(0,19).replace('T',' ') || '-' }}</span></div>
+                        <div><span class="text-[#76838c]">递交日期：</span><span class="tabular">{{ fmtTW(a.created_at) }}</span></div>
                         <div><span class="text-[#76838c]">递交人：</span>{{ a.submitter_display_name || a.submitter_username || '-' }}<template v-if="a.submitter_username && a.submitter_display_name && a.submitter_username !== a.submitter_display_name"> ({{ a.submitter_username }})</template></div>
                         <div v-if="a.order_no">
                           <span class="text-[#76838c]">关联订单：</span><span class="font-mono tabular text-[#12191e]">{{ a.order_no }}</span>
@@ -1823,7 +1887,7 @@
                         <span class="badge" :class="a.source_type==='订单附件' ? 'badge-accent' : (a.source_type==='售后凭证' ? 'badge-warn' : 'badge-muted')">{{ a.source_type }}</span>
                         <div v-if="a.ticket_no" class="text-[11px] font-mono text-[#9a5b13] mt-0.5">{{ a.ticket_no }}</div>
                       </td>
-                      <td class="text-xs tabular text-[#76838c] whitespace-nowrap">{{ (a.created_at || '').slice(0,19).replace('T',' ') || '-' }}</td>
+                      <td class="text-xs tabular text-[#76838c] whitespace-nowrap">{{ fmtTW(a.created_at) }}</td>
                       <td class="whitespace-nowrap text-xs">
                         <div class="font-medium text-[#12191e]">{{ a.submitter_display_name || a.submitter_username || '-' }}</div>
                         <div v-if="a.submitter_username" class="text-[#76838c] font-mono">{{ a.submitter_username }}</div>
@@ -1916,6 +1980,10 @@
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z"/></svg>
           <span>公告</span>
         </button>
+        <button @click="tab='admin_airport_alerts'" :class="mobileNavCls('admin_airport_alerts')" class="min-w-[54px]">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/></svg>
+          <span>机场</span>
+        </button>
         <button @click="tab='admin_alerts'" :class="mobileNavCls('admin_alerts')" class="min-w-[54px]">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
           <span>告警</span>
@@ -1953,7 +2021,7 @@
               <span class="text-xs tabular text-[#55626b]">变动后 ¥{{ b.balance_after }}</span>
             </div>
             <div class="text-xs text-[#12191e]">{{ b.reason || '-' }}</div>
-            <div class="text-[11px] tabular text-[#76838c]">{{ (b.created_at || '').slice(0,19).replace('T',' ') }}</div>
+            <div class="text-[11px] tabular text-[#76838c]">{{ fmtTW(b.created_at) }}</div>
           </div>
         </div>
         <div class="hidden md:block overflow-x-auto border border-[#eef1f3] rounded-xl">
@@ -1968,7 +2036,7 @@
             </thead>
             <tbody>
               <tr v-for="b in adminBalanceLogs" :key="b.id">
-                <td class="text-xs tabular text-[#76838c] whitespace-nowrap">{{ (b.created_at || '').slice(0,19).replace('T',' ') }}</td>
+                <td class="text-xs tabular text-[#76838c] whitespace-nowrap">{{ fmtTW(b.created_at) }}</td>
                 <td class="font-semibold tabular whitespace-nowrap" :class="b.change_amount >= 0 ? 'text-[#166534]' : 'text-[#b42318]'">
                   {{ b.change_amount >= 0 ? '+' : '' }}¥{{ b.change_amount }}
                 </td>
@@ -1998,7 +2066,7 @@
       <div class="flex items-center justify-between border-b border-[#eef1f3] pb-3">
         <div>
           <h3 class="text-lg font-semibold text-[#12191e]">归档订单全部详情</h3>
-          <div class="text-xs font-mono tabular text-[#76838c] mt-0.5">{{ archivedOrderDetail.order_no }} · 归档时间 {{ (archivedOrderDetail.archived_at || '').slice(0,19).replace('T',' ') || '-' }} · 操作人 {{ archivedOrderDetail.archived_by || '-' }}</div>
+          <div class="text-xs font-mono tabular text-[#76838c] mt-0.5">{{ archivedOrderDetail.order_no }} · 归档时间 {{ fmtTW(archivedOrderDetail.archived_at) }} · 操作人 {{ archivedOrderDetail.archived_by || '-' }}</div>
         </div>
         <button @click="archivedOrderDetail = null" class="text-[#76838c] hover:text-[#12191e] text-2xl leading-none px-1">×</button>
       </div>
@@ -2120,8 +2188,8 @@
           </div>
         </div>
         <div class="grid grid-cols-2 gap-2 text-xs text-[#76838c] tabular">
-          <div>创建时间：{{ (adminOrderDetail.created_at || '').slice(0,19).replace('T',' ') }}</div>
-          <div>更新时间：{{ (adminOrderDetail.updated_at || '').slice(0,19).replace('T',' ') }}</div>
+          <div>创建时间：{{ fmtTW(adminOrderDetail.created_at) }}</div>
+          <div>更新时间：{{ fmtTW(adminOrderDetail.updated_at) }}</div>
         </div>
         <div class="space-y-2 border-t border-[#eef1f3] pt-3">
           <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
@@ -2310,7 +2378,7 @@ createApp({
       adminBalanceLogs: [],
       adminBalanceLogKeyword: '',
       loginForm: { username: '', password: '' },
-      dashboard: { orders_7d: 0, orders_30d: 0, incomplete_count: 0, max_incomplete_orders: 3, tier_level: '', contact_person: '', balance: 0, credit_limit: 0, prices: { '蓝宝石': 0, '绿宝石': 0 }, upcoming_flights: [], pending_items: [], recent_tickets: [] },
+      dashboard: { orders_7d: 0, orders_30d: 0, incomplete_count: 0, max_incomplete_orders: 3, tier_level: '', contact_person: '', balance: 0, credit_limit: 0, prices: { '蓝宝石': 0, '绿宝石': 0 }, upcoming_flights: [], airport_alerts: [], pending_items: [], recent_tickets: [] },
       orders: [], allOrders: [], archivedOrders: [], archivedOrderDetail: null, showOrderForm: false,
       orderForm: { first_name: '', last_name: '', category: '蓝宝石', departure_date: '', departure_location: '', arrival_location: '', airline: '', file: null },
       orderCompressing: false,
@@ -2326,6 +2394,8 @@ createApp({
       pendingAnnouncements: [],
       announcementHistory: [],
       adminCustomers: [], adminAnnouncements: [], adminAlerts: [],
+      airportAlerts: [],
+      airportAlertForm: { airport_code: '', content: '' },
       adminAuditLogs: [],
       adminLogFilter: { account_id: '', action: '', keyword: '' },
       adminAttachments: [],
@@ -2395,6 +2465,62 @@ createApp({
     if (this.token) await this.bootstrap();
   },
   methods: {
+    fmtTW(val) {
+      if (!val) return '-';
+      const s = String(val).trim();
+      if (!s) return '-';
+      const normalized = (s.includes('T') && !/[zZ]|[+-]\d{2}:\d{2}$/.test(s)) ? (s + 'Z') : s;
+      const d = new Date(normalized);
+      if (isNaN(d.getTime())) return s.slice(0, 19).replace('T', ' ');
+      const parts = new Intl.DateTimeFormat('zh-TW', {
+        timeZone: 'Asia/Taipei',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+      }).formatToParts(d);
+      const map = {};
+      parts.forEach(p => { map[p.type] = p.value; });
+      const hh = map.hour === '24' ? '00' : map.hour;
+      return `${map.year}-${map.month}-${map.day} ${hh}:${map.minute}:${map.second}`;
+    },
+    async loadAirportAlerts() {
+      try {
+        this.airportAlerts = await this.api('/api/airport-alerts');
+      } catch (e) {}
+    },
+    async createAirportAlert() {
+      const content = (this.airportAlertForm.content || '').trim();
+      if (!content) {
+        this.errorMsg = '请填写告警内容';
+        return;
+      }
+      await this.runWithUploadStatus('正在发布机场告警...', async () => {
+        await this.api('/api/admin/airport-alerts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            airport_code: (this.airportAlertForm.airport_code || '').trim(),
+            content
+          })
+        });
+        this.airportAlertForm = { airport_code: '', content: '' };
+        await this.loadAirportAlerts();
+      });
+    },
+    async deleteAirportAlert(a) {
+      if (!a || !confirm('确定要删除这条机场告警吗？')) return;
+      try {
+        await this.api(`/api/admin/airport-alerts/${a.id}`, { method: 'DELETE' });
+        this.notice = '已删除机场告警';
+        await this.loadAirportAlerts();
+      } catch (e) {
+        this.errorMsg = e.message || '删除失败';
+      }
+    },
     async refreshUser() {
       try {
         this.user = await this.api('/api/auth/me');
@@ -2410,6 +2536,7 @@ createApp({
           else if (tabName === 'admin_customers') await Promise.all([this.loadMeta(), this.loadAdminData()]);
           else if (tabName === 'admin_logs') await Promise.all([this.loadAdminData(), this.loadAdminAuditLogs()]);
           else if (tabName === 'admin_announcements') await this.loadAdminData();
+          else if (tabName === 'admin_airport_alerts') await this.loadAirportAlerts();
           else if (tabName === 'admin_alerts') await this.loadAdminData();
           else if (tabName === 'admin_attachments') await this.loadAdminAttachments();
         } else {
