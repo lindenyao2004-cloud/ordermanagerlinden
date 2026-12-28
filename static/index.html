@@ -30,6 +30,7 @@
     };
   </script>
   <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <style>
     :root {
       --bg: #f6f7f5;
@@ -387,6 +388,10 @@
           <button @click="tab='admin_customers'" :class="navCls('admin_customers')">
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
             客户与系统设置
+          </button>
+          <button @click="tab='admin_payment'" :class="navCls('admin_payment')">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
+            支付设置
           </button>
           <button @click="tab='admin_logs'" :class="navCls('admin_logs')">
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
@@ -1115,6 +1120,34 @@
                 <label class="block text-xs text-[#76838c] mb-1">营销专管员</label>
                 <input :value="user.contact_person || '未设置'" disabled class="field" />
               </div>
+            </div>
+          </div>
+
+          <div v-if="paymentChannels.wechat_native || paymentChannels.alipay_wap" class="panel p-4 md:p-6 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 class="font-semibold text-[15px]">在线充值</h2>
+                <p class="text-xs text-[#76838c] mt-0.5">支持微信支付 Native 与支付宝手机网站支付，生成二维码后扫码完成付款，到账后余额自动更新</p>
+              </div>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button v-for="amt in [100, 500, 1000, 2000]" :key="amt" type="button" @click="rechargeForm.amount = amt" :class="Number(rechargeForm.amount) === amt ? 'btn btn-primary btn-sm' : 'btn btn-soft btn-sm'" class="tabular">¥{{ amt }}</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <div>
+                <label class="block text-xs text-[#55626b] mb-1">充值金额 (¥)</label>
+                <input v-model.number="rechargeForm.amount" type="number" min="0.01" max="100000" step="0.01" placeholder="输入金额" class="field tabular" />
+              </div>
+              <div>
+                <label class="block text-xs text-[#55626b] mb-1">支付方式</label>
+                <select v-model="rechargeForm.channel" class="field">
+                  <option v-if="paymentChannels.wechat_native" value="wechat_native">微信支付（扫码）</option>
+                  <option v-if="paymentChannels.alipay_wap" value="alipay_wap">支付宝（扫码 / 手机网页）</option>
+                </select>
+              </div>
+              <button type="button" @click="submitRecharge" :disabled="paySubmitting" class="btn btn-dark w-full">
+                {{ paySubmitting ? '正在生成二维码...' : '生成付款二维码' }}
+              </button>
             </div>
           </div>
 
@@ -2076,6 +2109,198 @@
             </div>
           </div>
         </section>
+        <!-- ==================== 管理员：支付设置 ==================== -->
+        <section v-if="tab==='admin_payment'" class="space-y-5">
+          <div class="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h1 class="text-xl md:text-2xl font-semibold tracking-tight">支付设置</h1>
+              <p class="mt-0.5 text-sm text-[#55626b]">接入微信支付 Native（API v3）与支付宝手机网站支付（RSA2），客户端自动将支付链接转换为二维码扫码付款</p>
+            </div>
+            <button @click="loadAdminPaymentConfig(); loadAdminPaymentOrders(1)" class="btn btn-soft btn-sm">刷新</button>
+          </div>
+
+          <form @submit.prevent="saveAdminPaymentConfig" class="space-y-5">
+            <!-- 通用回调配置 -->
+            <div class="panel p-4 md:p-6 space-y-3.5">
+              <div>
+                <h2 class="font-semibold text-[15px]">回调地址设置</h2>
+                <p class="text-xs text-[#76838c] mt-0.5">请填写公网可访问的 HTTPS 根域名（留空则自动使用当前访问域名）</p>
+              </div>
+              <div>
+                <label class="block text-xs text-[#55626b] mb-1">站点公网回调根地址</label>
+                <input v-model="paymentConfigForm.pay_notify_base_url" placeholder="例如 https://your-domain.com" class="field font-mono text-sm" />
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                <div class="rounded-lg bg-[#f6f7f5] border border-[#e2e6ea] p-3 space-y-1">
+                  <div class="text-[#76838c]">微信支付异步通知地址（notify_url）</div>
+                  <div class="flex items-center gap-2">
+                    <code class="font-mono text-[#12191e] break-all flex-1">{{ paymentMeta.wechat_notify_url || '-' }}</code>
+                    <button type="button" @click="copyText(paymentMeta.wechat_notify_url)" class="btn btn-soft btn-sm !py-1 !px-2 !min-h-[28px] shrink-0">复制</button>
+                  </div>
+                </div>
+                <div class="rounded-lg bg-[#f6f7f5] border border-[#e2e6ea] p-3 space-y-1">
+                  <div class="text-[#76838c]">支付宝异步通知地址（notify_url）</div>
+                  <div class="flex items-center gap-2">
+                    <code class="font-mono text-[#12191e] break-all flex-1">{{ paymentMeta.alipay_notify_url || '-' }}</code>
+                    <button type="button" @click="copyText(paymentMeta.alipay_notify_url)" class="btn btn-soft btn-sm !py-1 !px-2 !min-h-[28px] shrink-0">复制</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 微信支付 Native -->
+            <div class="panel p-4 md:p-6 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 class="font-semibold text-[15px]">微信支付 Native（API v3）</h2>
+                  <p class="text-xs text-[#76838c] mt-0.5">调用统一下单获取 code_url，并在前端生成微信扫码二维码</p>
+                </div>
+                <label class="inline-flex items-center gap-2 text-sm font-medium cursor-pointer select-none">
+                  <input v-model="paymentConfigForm.wx_pay_enabled" type="checkbox" class="rounded border-[#cdd4da] text-brand" />
+                  <span>启用微信支付</span>
+                </label>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+                <div>
+                  <label class="block text-xs text-[#55626b] mb-1">商户号 (mchid)</label>
+                  <input v-model="paymentConfigForm.wx_mchid" placeholder="如 1600000000" class="field font-mono" />
+                </div>
+                <div>
+                  <label class="block text-xs text-[#55626b] mb-1">应用 AppID</label>
+                  <input v-model="paymentConfigForm.wx_appid" placeholder="如 wx1234567890abcdef" class="field font-mono" />
+                </div>
+                <div>
+                  <label class="block text-xs text-[#55626b] mb-1">商户 API 证书序列号</label>
+                  <input v-model="paymentConfigForm.wx_serial_no" placeholder="40位十六进制序列号" class="field font-mono" />
+                </div>
+                <div>
+                  <label class="block text-xs text-[#55626b] mb-1">
+                    APIv3 密钥（32字节）
+                    <span v-if="paymentMeta.has_wx_apiv3_key" class="badge badge-success ml-1">已配置</span>
+                  </label>
+                  <input v-model="paymentConfigForm.wx_apiv3_key" type="password" autocomplete="new-password" :placeholder="paymentMeta.has_wx_apiv3_key ? '留空表示保持不变' : '填写32字节APIv3密钥'" class="field font-mono" />
+                </div>
+                <div class="md:col-span-2">
+                  <label class="block text-xs text-[#55626b] mb-1">
+                    商户 API 私钥 (apiclient_key.pem)
+                    <span v-if="paymentMeta.has_wx_private_key" class="badge badge-success ml-1">已配置</span>
+                  </label>
+                  <textarea v-model="paymentConfigForm.wx_private_key" rows="4" :placeholder="paymentMeta.has_wx_private_key ? '留空表示保持不变；如需更新请粘贴完整 PEM 内容' : '-----BEGIN PRIVATE KEY-----...'" class="field font-mono text-xs"></textarea>
+                </div>
+                <div>
+                  <label class="block text-xs text-[#55626b] mb-1">微信支付公钥ID / 平台证书序列号（可选）</label>
+                  <input v-model="paymentConfigForm.wx_platform_serial_no" placeholder="PUB_KEY_ID_... 或序列号" class="field font-mono" />
+                </div>
+                <div>
+                  <label class="block text-xs text-[#55626b] mb-1">
+                    微信支付公钥 / 平台证书公钥（可选，用于回调验签）
+                    <span v-if="paymentMeta.has_wx_platform_public_key" class="badge badge-success ml-1">已配置</span>
+                  </label>
+                  <textarea v-model="paymentConfigForm.wx_platform_public_key" rows="3" :placeholder="paymentMeta.has_wx_platform_public_key ? '留空表示保持不变' : '-----BEGIN PUBLIC KEY-----...'" class="field font-mono text-xs"></textarea>
+                </div>
+              </div>
+              <div class="flex flex-wrap gap-4 text-xs text-[#76838c]">
+                <label class="inline-flex items-center gap-1.5 cursor-pointer"><input v-model="paymentConfigForm.clear_wx_apiv3_key" type="checkbox" /> 清除 APIv3 密钥</label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer"><input v-model="paymentConfigForm.clear_wx_private_key" type="checkbox" /> 清除商户私钥</label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer"><input v-model="paymentConfigForm.clear_wx_platform_public_key" type="checkbox" /> 清除平台公钥</label>
+              </div>
+            </div>
+
+            <!-- 支付宝手机网站支付 -->
+            <div class="panel p-4 md:p-6 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 class="font-semibold text-[15px]">支付宝手机网站支付（RSA2）</h2>
+                  <p class="text-xs text-[#76838c] mt-0.5">生成签名后的 alipay.trade.wap.pay 支付链接，前端转为二维码供用户扫码打开付款</p>
+                </div>
+                <label class="inline-flex items-center gap-2 text-sm font-medium cursor-pointer select-none">
+                  <input v-model="paymentConfigForm.alipay_enabled" type="checkbox" class="rounded border-[#cdd4da] text-brand" />
+                  <span>启用支付宝</span>
+                </label>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+                <div>
+                  <label class="block text-xs text-[#55626b] mb-1">支付宝 AppID</label>
+                  <input v-model="paymentConfigForm.alipay_app_id" placeholder="如 2021000000000000" class="field font-mono" />
+                </div>
+                <div>
+                  <label class="block text-xs text-[#55626b] mb-1">网关地址（沙箱可改）</label>
+                  <input v-model="paymentConfigForm.alipay_gateway" placeholder="https://openapi.alipay.com/gateway.do" class="field font-mono" />
+                </div>
+                <div class="md:col-span-2">
+                  <label class="block text-xs text-[#55626b] mb-1">
+                    应用私钥 (RSA2)
+                    <span v-if="paymentMeta.has_alipay_private_key" class="badge badge-success ml-1">已配置</span>
+                  </label>
+                  <textarea v-model="paymentConfigForm.alipay_private_key" rows="4" :placeholder="paymentMeta.has_alipay_private_key ? '留空表示保持不变；支持纯文本或完整 PEM' : '粘贴应用私钥（PKCS8 / RSA2）'" class="field font-mono text-xs"></textarea>
+                </div>
+                <div class="md:col-span-2">
+                  <label class="block text-xs text-[#55626b] mb-1">
+                    支付宝公钥（用于异步通知验签）
+                    <span v-if="paymentMeta.has_alipay_public_key" class="badge badge-success ml-1">已配置</span>
+                  </label>
+                  <textarea v-model="paymentConfigForm.alipay_public_key" rows="3" :placeholder="paymentMeta.has_alipay_public_key ? '留空表示保持不变；支持纯文本或完整 PEM' : '粘贴支付宝公钥（非应用公钥）'" class="field font-mono text-xs"></textarea>
+                </div>
+              </div>
+              <div class="flex flex-wrap gap-4 text-xs text-[#76838c]">
+                <label class="inline-flex items-center gap-1.5 cursor-pointer"><input v-model="paymentConfigForm.clear_alipay_private_key" type="checkbox" /> 清除应用私钥</label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer"><input v-model="paymentConfigForm.clear_alipay_public_key" type="checkbox" /> 清除支付宝公钥</label>
+              </div>
+            </div>
+
+            <div class="flex justify-end">
+              <button type="submit" class="btn btn-primary w-full sm:w-auto">保存支付设置</button>
+            </div>
+          </form>
+
+          <!-- 在线充值订单列表 -->
+          <div class="panel overflow-hidden">
+            <div class="px-4 py-3 border-b border-[#eef1f3] bg-[#fafbfb] flex items-center justify-between">
+              <span class="text-sm font-semibold text-[#12191e]">在线充值订单记录</span>
+              <span class="text-xs text-[#76838c] tabular">共 {{ pages.adminPayOrders.total }} 条</span>
+            </div>
+            <div v-if="!adminPayOrders.length" class="px-5 py-8 text-center text-sm text-[#76838c]">暂无在线充值记录</div>
+            <div v-else class="overflow-x-auto">
+              <table class="data-table data-table-compact">
+                <thead>
+                  <tr>
+                    <th>充值单号</th>
+                    <th>客户</th>
+                    <th>渠道</th>
+                    <th>金额</th>
+                    <th>状态</th>
+                    <th>平台交易号</th>
+                    <th>创建时间</th>
+                    <th>支付时间</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="po in adminPayOrders" :key="po.id">
+                    <td class="font-mono text-xs tabular">{{ po.out_trade_no }}</td>
+                    <td class="whitespace-nowrap">{{ po.account_name || ('#' + po.account_id) }}</td>
+                    <td class="whitespace-nowrap">{{ po.channel_label }}</td>
+                    <td class="tabular font-medium">¥{{ Number(po.amount || 0).toFixed(2) }}</td>
+                    <td class="whitespace-nowrap">
+                      <span :class="po.status === 'paid' ? 'badge badge-success' : (po.status === 'pending' ? 'badge badge-warn' : 'badge badge-muted')">
+                        {{ po.status === 'paid' ? '已支付' : (po.status === 'pending' ? '待支付' : '已关闭') }}
+                      </span>
+                    </td>
+                    <td class="font-mono text-xs tabular text-[#55626b]">{{ po.trade_no || '-' }}</td>
+                    <td class="text-xs tabular text-[#76838c] whitespace-nowrap">{{ fmtTW(po.created_at) }}</td>
+                    <td class="text-xs tabular text-[#76838c] whitespace-nowrap">{{ po.paid_at ? fmtTW(po.paid_at) : '-' }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div v-if="pages.adminPayOrders.total > 0" class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-[#eef1f3] bg-[#fafbfb] text-xs text-[#55626b]">
+              <span class="tabular">共 {{ pages.adminPayOrders.total }} 条 · 第 {{ pages.adminPayOrders.page }} / {{ pages.adminPayOrders.total_pages }} 页</span>
+              <div class="flex items-center gap-2">
+                <button type="button" :disabled="pages.adminPayOrders.page <= 1" @click="loadAdminPaymentOrders(pages.adminPayOrders.page - 1)" class="btn btn-soft btn-sm disabled:opacity-40">上一页</button>
+                <button type="button" :disabled="pages.adminPayOrders.page >= pages.adminPayOrders.total_pages" @click="loadAdminPaymentOrders(pages.adminPayOrders.page + 1)" class="btn btn-soft btn-sm disabled:opacity-40">下一页</button>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
     </main>
 
@@ -2124,6 +2349,10 @@
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
           <span>客户</span>
         </button>
+        <button @click="tab='admin_payment'" :class="mobileNavCls('admin_payment')" class="min-w-[54px]">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
+          <span>支付</span>
+        </button>
         <button @click="tab='admin_logs'" :class="mobileNavCls('admin_logs')" class="min-w-[54px]">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
           <span>日志</span>
@@ -2146,6 +2375,36 @@
         </button>
       </template>
     </nav>
+
+    <!-- 在线充值扫码弹窗 -->
+    <div v-if="payQrOrder" class="fixed inset-0 bg-[#12191e]/55 flex items-center justify-center p-4 z-50" @click.self="closePayQrModal">
+      <div class="bg-white max-w-sm w-full rounded-2xl p-6 shadow-xl space-y-4 text-center">
+        <div class="flex items-start justify-between gap-2 text-left">
+          <div>
+            <h3 class="text-lg font-semibold">{{ payQrOrder.channel === 'wechat_native' ? '微信扫码支付' : '支付宝扫码支付' }}</h3>
+            <p class="text-xs font-mono tabular text-[#76838c] mt-0.5">{{ payQrOrder.out_trade_no }}</p>
+          </div>
+          <button @click="closePayQrModal" class="text-[#76838c] hover:text-[#12191e] text-2xl leading-none px-1">×</button>
+        </div>
+        <div class="text-2xl font-bold tabular text-[#12191e]">¥{{ Number(payQrOrder.amount || 0).toFixed(2) }}</div>
+        <div v-if="payQrOrder.status === 'paid'" class="rounded-xl bg-[#ecfdf3] border border-[#b7ebd0] p-5 space-y-1">
+          <div class="text-base font-semibold text-[#166534]">支付成功，已自动入账</div>
+          <div class="text-xs text-[#166534]/80">当前余额已同步更新</div>
+        </div>
+        <template v-else>
+          <div class="flex justify-center">
+            <div ref="payQrBox" class="p-3 bg-white border border-[#e2e6ea] rounded-xl inline-flex items-center justify-center min-w-[224px] min-h-[224px]"></div>
+          </div>
+          <p class="text-xs text-[#55626b]">
+            请使用{{ payQrOrder.channel === 'wechat_native' ? '微信' : '支付宝' }}扫描上方二维码完成付款，系统每 3 秒自动检测支付结果。
+          </p>
+          <a v-if="payQrOrder.channel === 'alipay_wap' && payQrOrder.pay_url" :href="payQrOrder.pay_url" target="_blank" class="btn btn-primary w-full">
+            在手机浏览器打开支付宝付款
+          </a>
+        </template>
+        <button @click="closePayQrModal" class="btn btn-soft w-full">{{ payQrOrder.status === 'paid' ? '完成' : '关闭' }}</button>
+      </div>
+    </div>
   </div>
 
   <!-- 管理员：客户余额流水弹窗 -->
@@ -2567,8 +2826,45 @@ createApp({
         adminBalance: { page: 1, total: 0, total_pages: 1 },
         adminLogs: { page: 1, total: 0, total_pages: 1 },
         adminAlerts: { page: 1, total: 0, total_pages: 1 },
-        adminAttachments: { page: 1, total: 0, total_pages: 1 }
+        adminAttachments: { page: 1, total: 0, total_pages: 1 },
+        adminPayOrders: { page: 1, total: 0, total_pages: 1 }
       },
+      paymentChannels: { wechat_native: false, alipay_wap: false },
+      rechargeForm: { amount: 500, channel: 'wechat_native' },
+      paySubmitting: false,
+      payQrOrder: null,
+      payPollTimer: null,
+      paymentMeta: {
+        wechat_notify_url: '',
+        alipay_notify_url: '',
+        has_wx_apiv3_key: false,
+        has_wx_private_key: false,
+        has_wx_platform_public_key: false,
+        has_alipay_private_key: false,
+        has_alipay_public_key: false
+      },
+      paymentConfigForm: {
+        pay_notify_base_url: '',
+        wx_pay_enabled: false,
+        wx_mchid: '',
+        wx_appid: '',
+        wx_serial_no: '',
+        wx_apiv3_key: '',
+        wx_private_key: '',
+        wx_platform_public_key: '',
+        wx_platform_serial_no: '',
+        clear_wx_apiv3_key: false,
+        clear_wx_private_key: false,
+        clear_wx_platform_public_key: false,
+        alipay_enabled: false,
+        alipay_app_id: '',
+        alipay_gateway: 'https://openapi.alipay.com/gateway.do',
+        alipay_private_key: '',
+        alipay_public_key: '',
+        clear_alipay_private_key: false,
+        clear_alipay_public_key: false
+      },
+      adminPayOrders: [],
       configForm: { max_incomplete_orders: 3, price_sapphire: 0, price_emerald: 0 },
       newCustForm: { username: '', password: '', display_name: '', contact_person: '', tier_level: '标准会员', balance: 0, credit_limit: 0, custom_sapphire_price: '', custom_emerald_price: '' },
       editingCust: null,
@@ -2691,6 +2987,7 @@ createApp({
           else if (tabName === 'admin_archive') await Promise.all([this.loadAdminData(), this.loadArchivedOrders(), this.loadArchivedTickets()]);
           else if (tabName === 'admin_aftersales') await Promise.all([this.loadAdminData(), this.loadTickets()]);
           else if (tabName === 'admin_customers') await Promise.all([this.loadMeta(), this.loadAdminData()]);
+          else if (tabName === 'admin_payment') await Promise.all([this.loadAdminPaymentConfig(), this.loadAdminPaymentOrders(1)]);
           else if (tabName === 'admin_logs') await Promise.all([this.loadAdminData(), this.loadAdminAuditLogs()]);
           else if (tabName === 'admin_announcements') await this.loadAdminData();
           else if (tabName === 'admin_airport_alerts') await this.loadAirportAlerts();
@@ -2702,7 +2999,7 @@ createApp({
           else if (tabName === 'archive') await this.loadArchivedOrders();
           else if (tabName === 'aftersales') await Promise.all([this.loadTickets(), this.loadAllOrders()]);
           else if (tabName === 'announcements') await Promise.all([this.loadAnnouncementHistory(), this.loadPendingAnnouncements()]);
-          else if (tabName === 'account') await Promise.all([this.refreshUser(), this.loadAccountData()]);
+          else if (tabName === 'account') await Promise.all([this.refreshUser(), this.loadAccountData(), this.loadPaymentChannels()]);
         }
       } catch (e) {
         this.errorMsg = e.message || '刷新资料失败';
@@ -3642,6 +3939,172 @@ createApp({
         });
         await Promise.all([this.loadTickets(), this.loadOrders(), this.loadAdminData(), this.loadAdminAuditLogs()]);
       });
+    },
+    async copyText(text) {
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        this.notice = '已复制到剪贴板';
+      } catch (e) {
+        this.errorMsg = '复制失败，请手动选中复制';
+      }
+    },
+    async loadPaymentChannels() {
+      try {
+        const res = await this.api('/api/payment/channels');
+        this.paymentChannels = {
+          wechat_native: !!res.wechat_native,
+          alipay_wap: !!res.alipay_wap
+        };
+        if (this.rechargeForm.channel === 'wechat_native' && !this.paymentChannels.wechat_native && this.paymentChannels.alipay_wap) {
+          this.rechargeForm.channel = 'alipay_wap';
+        } else if (this.rechargeForm.channel === 'alipay_wap' && !this.paymentChannels.alipay_wap && this.paymentChannels.wechat_native) {
+          this.rechargeForm.channel = 'wechat_native';
+        }
+      } catch (e) {}
+    },
+    async loadAdminPaymentConfig() {
+      const res = await this.api('/api/admin/payment-config');
+      this.paymentMeta = {
+        wechat_notify_url: res.wechat_notify_url || '',
+        alipay_notify_url: res.alipay_notify_url || '',
+        has_wx_apiv3_key: !!res.has_wx_apiv3_key,
+        has_wx_private_key: !!res.has_wx_private_key,
+        has_wx_platform_public_key: !!res.has_wx_platform_public_key,
+        has_alipay_private_key: !!res.has_alipay_private_key,
+        has_alipay_public_key: !!res.has_alipay_public_key
+      };
+      this.paymentConfigForm = {
+        pay_notify_base_url: res.pay_notify_base_url || '',
+        wx_pay_enabled: !!res.wx_pay_enabled,
+        wx_mchid: res.wx_mchid || '',
+        wx_appid: res.wx_appid || '',
+        wx_serial_no: res.wx_serial_no || '',
+        wx_apiv3_key: '',
+        wx_private_key: '',
+        wx_platform_public_key: '',
+        wx_platform_serial_no: res.wx_platform_serial_no || '',
+        clear_wx_apiv3_key: false,
+        clear_wx_private_key: false,
+        clear_wx_platform_public_key: false,
+        alipay_enabled: !!res.alipay_enabled,
+        alipay_app_id: res.alipay_app_id || '',
+        alipay_gateway: res.alipay_gateway || 'https://openapi.alipay.com/gateway.do',
+        alipay_private_key: '',
+        alipay_public_key: '',
+        clear_alipay_private_key: false,
+        clear_alipay_public_key: false
+      };
+    },
+    async saveAdminPaymentConfig() {
+      await this.runWithUploadStatus('正在保存支付设置...', async () => {
+        const res = await this.api('/api/admin/payment-config', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(this.paymentConfigForm)
+        });
+        this.paymentMeta = {
+          wechat_notify_url: res.wechat_notify_url || '',
+          alipay_notify_url: res.alipay_notify_url || '',
+          has_wx_apiv3_key: !!res.has_wx_apiv3_key,
+          has_wx_private_key: !!res.has_wx_private_key,
+          has_wx_platform_public_key: !!res.has_wx_platform_public_key,
+          has_alipay_private_key: !!res.has_alipay_private_key,
+          has_alipay_public_key: !!res.has_alipay_public_key
+        };
+        this.paymentConfigForm.wx_apiv3_key = '';
+        this.paymentConfigForm.wx_private_key = '';
+        this.paymentConfigForm.wx_platform_public_key = '';
+        this.paymentConfigForm.alipay_private_key = '';
+        this.paymentConfigForm.alipay_public_key = '';
+        this.paymentConfigForm.clear_wx_apiv3_key = false;
+        this.paymentConfigForm.clear_wx_private_key = false;
+        this.paymentConfigForm.clear_wx_platform_public_key = false;
+        this.paymentConfigForm.clear_alipay_private_key = false;
+        this.paymentConfigForm.clear_alipay_public_key = false;
+        this.clearGetCooldowns();
+        await this.loadAdminAuditLogs();
+      });
+    },
+    async loadAdminPaymentOrders(page = null) {
+      const targetPage = page !== null ? page : (this.pages.adminPayOrders.page || 1);
+      const res = await this.api(`/api/admin/payment-orders?page=${targetPage}&page_size=20`);
+      this.adminPayOrders = Array.isArray(res) ? res : (res.items || []);
+      if (!Array.isArray(res)) {
+        this.pages.adminPayOrders = { page: res.page || 1, total: res.total || 0, total_pages: res.total_pages || 1 };
+      }
+    },
+    async submitRecharge() {
+      const amount = Number(this.rechargeForm.amount || 0);
+      if (!amount || amount <= 0) {
+        this.errorMsg = '请输入正确的充值金额';
+        return;
+      }
+      this.paySubmitting = true;
+      this.errorMsg = '';
+      this.notice = '';
+      try {
+        const res = await this.api('/api/payment/recharge', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ channel: this.rechargeForm.channel, amount })
+        });
+        this.payQrOrder = res;
+        this.$nextTick(() => this.renderPayQrCode(res.pay_url));
+        this.startPayPolling(res.out_trade_no);
+      } catch (e) {
+        this.errorMsg = e.message || '创建支付二维码失败';
+      } finally {
+        this.paySubmitting = false;
+      }
+    },
+    renderPayQrCode(url) {
+      const box = this.$refs.payQrBox;
+      if (!box || !url) return;
+      box.innerHTML = '';
+      if (typeof window.QRCode === 'function') {
+        new window.QRCode(box, {
+          text: url,
+          width: 200,
+          height: 200,
+          colorDark: '#12191e',
+          colorLight: '#ffffff',
+          correctLevel: window.QRCode.CorrectLevel.M
+        });
+      } else {
+        box.innerHTML = `<div class="text-xs text-[#b42318] p-2">二维码组件加载失败，请点击下方按钮打开支付链接</div>`;
+      }
+    },
+    startPayPolling(outTradeNo) {
+      if (this.payPollTimer) {
+        clearInterval(this.payPollTimer);
+        this.payPollTimer = null;
+      }
+      this.payPollTimer = setInterval(async () => {
+        if (!this.payQrOrder || this.payQrOrder.out_trade_no !== outTradeNo) {
+          clearInterval(this.payPollTimer);
+          this.payPollTimer = null;
+          return;
+        }
+        try {
+          const res = await this.api(`/api/payment/orders/${encodeURIComponent(outTradeNo)}`);
+          if (res.status === 'paid') {
+            clearInterval(this.payPollTimer);
+            this.payPollTimer = null;
+            this.payQrOrder = { ...this.payQrOrder, status: 'paid', trade_no: res.trade_no || '' };
+            this.notice = `充值 ¥${Number(res.amount || 0).toFixed(2)} 已到账`;
+            this.clearGetCooldowns();
+            await Promise.all([this.refreshUser(), this.loadBalanceLogs(1)]);
+          }
+        } catch (e) {}
+      }, 3000);
+    },
+    closePayQrModal() {
+      if (this.payPollTimer) {
+        clearInterval(this.payPollTimer);
+        this.payPollTimer = null;
+      }
+      this.payQrOrder = null;
     },
     async saveConfig() {
       await this.runWithUploadStatus('正在更新系统配置...', async () => {
