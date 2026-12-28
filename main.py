@@ -1167,6 +1167,7 @@ def serialize_order(o: Order, is_admin: bool = False, users_map: Optional[dict] 
     admin_note_val = safe_extra.get("admin_note") or ""
     if not is_admin:
         safe_extra.pop("admin_note", None)
+    hide_pii = (not is_admin) and bool(extra.get("is_archived"))
     account_user = users_map.get(o.account_id) if users_map else None
     creator_user = users_map.get(o.created_by_id) if users_map else None
     data = {
@@ -1176,14 +1177,14 @@ def serialize_order(o: Order, is_admin: bool = False, users_map: Optional[dict] 
         "account_name": _user_label(account_user),
         "created_by_id": o.created_by_id,
         "created_by_name": _user_label(creator_user),
-        "first_name": o.first_name,
+        "first_name": "" if hide_pii else o.first_name,
         "last_name": o.last_name,
         "category": o.category,
         "departure_date": o.departure_date,
         "departure_location": o.departure_location,
         "arrival_location": o.arrival_location,
         "airline": o.airline,
-        "frequent_flyer_no": o.frequent_flyer_no or "",
+        "frequent_flyer_no": "" if hide_pii else (o.frequent_flyer_no or ""),
         "price": round(o.price or 0.0, 2),
         "attachment_path": o.attachment_path,
         "status": o.status,
@@ -1711,9 +1712,16 @@ def upload_order_attachment(
 
 
 # ==================== 路由：售后管理 ====================
-def serialize_ticket(t: AfterSalesTicket, order: Optional[Order] = None, users_map: Optional[dict] = None):
+def serialize_ticket(t: AfterSalesTicket, order: Optional[Order] = None, users_map: Optional[dict] = None, is_admin: bool = False):
     extra = from_json(t.extra_data)
-    order_name = f"{order.first_name} {order.last_name}".strip() if order else ""
+    order_archived = bool(order and from_json(order.extra_data).get("is_archived"))
+    hide_pii = (not is_admin) and order_archived
+    if order:
+        order_name = (order.last_name or "").strip() if hide_pii else f"{order.first_name} {order.last_name}".strip()
+        ffn = "" if hide_pii else (order.frequent_flyer_no or "")
+    else:
+        order_name = ""
+        ffn = ""
     account_user = users_map.get(t.account_id) if users_map else None
     return {
         "id": t.id,
@@ -1721,7 +1729,7 @@ def serialize_ticket(t: AfterSalesTicket, order: Optional[Order] = None, users_m
         "order_id": t.order_id,
         "order_no": order.order_no if order else "",
         "order_name": order_name,
-        "frequent_flyer_no": (order.frequent_flyer_no or "") if order else "",
+        "frequent_flyer_no": ffn,
         "account_id": t.account_id,
         "account_name": _user_label(account_user),
         "reason": t.reason,
@@ -1755,13 +1763,14 @@ def list_after_sales(
             t for t in tickets
             if t.order_id not in orders_map or not from_json(orders_map[t.order_id].extra_data).get("is_hidden")
         ]
+    is_admin = (user.role == "admin")
     if page is not None:
         pg = paginate_list(tickets, page, page_size)
         users_map = _build_users_map(db, {t.account_id for t in pg["items"]})
-        pg["items"] = [serialize_ticket(t, orders_map.get(t.order_id), users_map=users_map) for t in pg["items"]]
+        pg["items"] = [serialize_ticket(t, orders_map.get(t.order_id), users_map=users_map, is_admin=is_admin) for t in pg["items"]]
         return pg
     users_map = _build_users_map(db, {t.account_id for t in tickets})
-    return [serialize_ticket(t, orders_map.get(t.order_id), users_map=users_map) for t in tickets]
+    return [serialize_ticket(t, orders_map.get(t.order_id), users_map=users_map, is_admin=is_admin) for t in tickets]
 
 
 @app.post("/api/after-sales")
@@ -1805,7 +1814,7 @@ def create_after_sales(
     db.commit()
     db.refresh(ticket)
     log_audit(db, user, "申请售后", f"为订单 {order.order_no}（{order.first_name} {order.last_name}）提交售后 {ticket.ticket_no}，原因：{ticket.reason[:80]}", request=request)
-    return serialize_ticket(ticket, order, users_map=_build_users_map(db, {ticket.account_id}))
+    return serialize_ticket(ticket, order, users_map=_build_users_map(db, {ticket.account_id}), is_admin=(user.role == "admin"))
 
 
 # ==================== 路由：子账户与操作审计日志 ====================
@@ -2137,7 +2146,7 @@ def admin_update_after_sales_notes(
         request=request,
     )
     order = db.query(Order).filter_by(id=ticket.order_id).first()
-    return {"message": "意见已保存", "ticket": serialize_ticket(ticket, order, users_map=_build_users_map(db, {ticket.account_id}))}
+    return {"message": "意见已保存", "ticket": serialize_ticket(ticket, order, users_map=_build_users_map(db, {ticket.account_id}), is_admin=True)}
 
 
 @app.get("/api/admin/audit-logs")

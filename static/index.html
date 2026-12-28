@@ -842,7 +842,7 @@
                 <div v-for="o in archivedOrders" :key="`mar-${o.id}`" class="p-4 space-y-2.5">
                   <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0">
-                      <div class="font-semibold text-[#12191e]">{{ o.first_name }} {{ o.last_name }}</div>
+                      <div class="font-semibold text-[#12191e]">{{ o.last_name || '-' }}</div>
                       <div class="text-xs font-mono tabular text-[#76838c] mt-0.5">{{ o.order_no }}</div>
                     </div>
                     <span class="badge badge-muted shrink-0">已归档</span>
@@ -861,10 +861,9 @@
                   <thead>
                     <tr>
                       <th>订单号</th>
-                      <th>姓名</th>
+                      <th>姓氏</th>
                       <th>类别</th>
                       <th>航司</th>
-                      <th>常旅客卡号</th>
                       <th>行程</th>
                       <th>起飞日期</th>
                       <th>归档时间</th>
@@ -874,10 +873,9 @@
                   <tbody>
                     <tr v-for="o in archivedOrders" :key="o.id">
                       <td class="font-mono text-xs tabular text-[#55626b]">{{ o.order_no }}</td>
-                      <td class="font-medium">{{ o.first_name }} {{ o.last_name }}</td>
+                      <td class="font-medium">{{ o.last_name || '-' }}</td>
                       <td>{{ o.category }}</td>
                       <td class="text-[#4d5a63]">{{ o.airline || '-' }}</td>
-                      <td class="font-mono text-xs tabular">{{ o.frequent_flyer_no || '-' }}</td>
                       <td>{{ o.departure_location || '-' }} → {{ o.arrival_location || '-' }}</td>
                       <td class="tabular">{{ o.departure_date || '-' }}</td>
                       <td class="text-xs tabular text-[#76838c] whitespace-nowrap">{{ fmtTW(o.archived_at) }}</td>
@@ -2225,7 +2223,7 @@
         <button @click="archivedOrderDetail = null" class="text-[#76838c] hover:text-[#12191e] text-2xl leading-none px-1">×</button>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-        <div class="rounded-lg bg-[#f6f7f5] p-3"><span class="text-xs text-[#76838c] block">名 (First Name)</span><span class="font-medium">{{ archivedOrderDetail.first_name || '-' }}</span></div>
+        <div v-if="user.role === 'admin'" class="rounded-lg bg-[#f6f7f5] p-3"><span class="text-xs text-[#76838c] block">名 (First Name)</span><span class="font-medium">{{ archivedOrderDetail.first_name || '-' }}</span></div>
         <div class="rounded-lg bg-[#f6f7f5] p-3"><span class="text-xs text-[#76838c] block">姓 (Last Name)</span><span class="font-medium">{{ archivedOrderDetail.last_name || '-' }}</span></div>
         <div class="rounded-lg bg-[#f6f7f5] p-3"><span class="text-xs text-[#76838c] block">订单类别</span><span class="font-medium">{{ archivedOrderDetail.category || '-' }}</span></div>
         <div class="rounded-lg bg-[#f6f7f5] p-3"><span class="text-xs text-[#76838c] block">订单价格</span><span class="font-medium tabular">¥{{ archivedOrderDetail.price ?? 0 }}</span></div>
@@ -2233,7 +2231,7 @@
         <div class="rounded-lg bg-[#f6f7f5] p-3"><span class="text-xs text-[#76838c] block">起飞日期</span><span class="font-medium tabular">{{ archivedOrderDetail.departure_date || '-' }}</span></div>
         <div class="rounded-lg bg-[#f6f7f5] p-3"><span class="text-xs text-[#76838c] block">起飞地点</span><span class="font-medium">{{ archivedOrderDetail.departure_location || '-' }}</span></div>
         <div class="rounded-lg bg-[#f6f7f5] p-3"><span class="text-xs text-[#76838c] block">降落地点</span><span class="font-medium">{{ archivedOrderDetail.arrival_location || '-' }}</span></div>
-        <div class="rounded-lg bg-[#f6f7f5] p-3"><span class="text-xs text-[#76838c] block">常旅客卡号</span><span class="font-mono font-medium tabular">{{ archivedOrderDetail.frequent_flyer_no || '-' }}</span></div>
+        <div v-if="user.role === 'admin'" class="rounded-lg bg-[#f6f7f5] p-3"><span class="text-xs text-[#76838c] block">常旅客卡号</span><span class="font-mono font-medium tabular">{{ archivedOrderDetail.frequent_flyer_no || '-' }}</span></div>
         <div class="rounded-lg bg-[#f6f7f5] p-3"><span class="text-xs text-[#76838c] block">最终状态</span><span :class="statusCls(archivedOrderDetail.status)">{{ archivedOrderDetail.status }}</span></div>
         <div class="sm:col-span-2 rounded-lg bg-[#f6f7f5] p-3"><span class="text-xs text-[#76838c] block">备注</span><span class="whitespace-pre-wrap">{{ archivedOrderDetail.note || '-' }}</span></div>
         <div v-if="user.role === 'admin'" class="sm:col-span-2 rounded-lg bg-[#fef6e7] border border-[#f5dca8] p-3"><span class="text-xs text-[#9a5b13] block">管理员备注（仅管理员可见）</span><span class="whitespace-pre-wrap text-[#12191e]">{{ archivedOrderDetail.admin_note || '-' }}</span></div>
