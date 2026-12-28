@@ -10,10 +10,12 @@ import time
 import uuid
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
-from urllib.parse import unquote
+from urllib.parse import unquote, urlencode
+import urllib.error
+import urllib.request
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import (
@@ -304,6 +306,21 @@ class AirportAlert(Base):
     content = Column(Text, nullable=False)
     created_by = Column(String(64), default="")
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class PaymentOrder(Base):
+    __tablename__ = "payment_orders"
+    id = Column(Integer, primary_key=True, index=True)
+    out_trade_no = Column(String(64), unique=True, nullable=False, index=True)
+    account_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    created_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    channel = Column(String(32), nullable=False)  # wechat_native / alipay_wap
+    amount = Column(Float, nullable=False)
+    status = Column(String(20), default="pending", index=True)  # pending / paid / closed
+    trade_no = Column(String(128), default="")
+    pay_url = Column(Text, default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    paid_at = Column(DateTime, nullable=True)
 
 
 Base.metadata.create_all(bind=engine)
@@ -2509,6 +2526,508 @@ def admin_batch_delete_attachments(
         request=request,
     )
     return {"message": f"已删除 {res['deleted_count']} 个附件", **res}
+
+
+# ==================== 路由：支付设置与在线充值（微信 Native + 支付宝手机网站） ====================
+PAYMENT_CONFIG_KEYS = {
+    "pay_notify_base_url": ("站点公网回调根地址", False),
+    "wx_pay_enabled": ("启用微信支付 Native", False),
+    "wx_mchid": ("微信商户号 mchid", False),
+    "wx_appid": ("微信 AppID", False),
+    "wx_serial_no": ("微信商户 API 证书序列号", False),
+    "wx_apiv3_key": ("微信 APIv3 密钥", True),
+    "wx_private_key": ("微信商户 API 私钥", True),
+    "wx_platform_public_key": ("微信支付公钥/平台证书公钥", True),
+    "wx_platform_serial_no": ("微信支付公钥ID/平台证书序列号", False),
+    "alipay_enabled": ("启用支付宝手机网站支付", False),
+    "alipay_app_id": ("支付宝 AppID", False),
+    "alipay_gateway": ("支付宝网关地址", False),
+    "alipay_private_key": ("支付宝应用私钥 (RSA2)", True),
+    "alipay_public_key": ("支付宝公钥", True),
+}
+
+DEFAULT_ALIPAY_GATEWAY = "https://openapi.alipay.com/gateway.do"
+
+
+class AdminPaymentConfigReq(BaseModel):
+    pay_notify_base_url: Optional[str] = None
+    wx_pay_enabled: Optional[bool] = None
+    wx_mchid: Optional[str] = None
+    wx_appid: Optional[str] = None
+    wx_serial_no: Optional[str] = None
+    wx_apiv3_key: Optional[str] = None
+    wx_private_key: Optional[str] = None
+    wx_platform_public_key: Optional[str] = None
+    wx_platform_serial_no: Optional[str] = None
+    clear_wx_apiv3_key: bool = False
+    clear_wx_private_key: bool = False
+    clear_wx_platform_public_key: bool = False
+    alipay_enabled: Optional[bool] = None
+    alipay_app_id: Optional[str] = None
+    alipay_gateway: Optional[str] = None
+    alipay_private_key: Optional[str] = None
+    alipay_public_key: Optional[str] = None
+    clear_alipay_private_key: bool = False
+    clear_alipay_public_key: bool = False
+
+
+class PaymentRechargeReq(BaseModel):
+    channel: str  # wechat_native / alipay_wap
+    amount: float = Field(gt=0, le=100000)
+
+
+def _get_cfg_str(db: Session, key: str, default: str = "") -> str:
+    cfg = db.query(SystemConfig).filter_by(key=key).first()
+    if cfg and cfg.value is not None:
+        return str(cfg.value).strip()
+    return default
+
+
+def _get_cfg_bool(db: Session, key: str, default: bool = False) -> bool:
+    raw = _get_cfg_str(db, key, "true" if default else "false").lower()
+    return raw in ("true", "1", "yes", "on")
+
+
+def _normalize_pem_key(raw: str, key_type: str = "PRIVATE KEY") -> str:
+    s = (raw or "").strip().replace("\\n", "\n")
+    if not s:
+        return ""
+    if "-----BEGIN" in s:
+        return s
+    body = "".join(s.split())
+    lines = [body[i : i + 64] for i in range(0, len(body), 64)]
+    return f"-----BEGIN {key_type}-----\n" + "\n".join(lines) + f"\n-----END {key_type}-----"
+
+
+def _resolve_notify_base_url(db: Session, request: Request) -> str:
+    configured = _get_cfg_str(db, "pay_notify_base_url", "").rstrip("/")
+    if configured:
+        return configured
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",")[0].strip()
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+    if host:
+        return f"{proto}://{host}"
+    return str(request.base_url).rstrip("/")
+
+
+def _load_crypto():
+    try:
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import padding
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        return hashes, serialization, padding, AESGCM
+    except ImportError:
+        raise HTTPException(status_code=500, detail="缺少 cryptography 依赖，请先安装 requirements.txt 后重试")
+
+
+def _rsa_sign_sha256(private_key_pem: str, message: bytes) -> str:
+    hashes, serialization, padding, _ = _load_crypto()
+    pem = _normalize_pem_key(private_key_pem, "PRIVATE KEY")
+    if not pem:
+        raise HTTPException(status_code=400, detail="尚未配置商户私钥")
+    try:
+        priv = serialization.load_pem_private_key(pem.encode("utf-8"), password=None)
+    except Exception:
+        # 兼容部分平台导出的 PKCS#1 私钥
+        pem_pkcs1 = _normalize_pem_key(private_key_pem, "RSA PRIVATE KEY")
+        priv = serialization.load_pem_private_key(pem_pkcs1.encode("utf-8"), password=None)
+    sig = priv.sign(message, padding.PKCS1v15(), hashes.SHA256())
+    return base64.b64encode(sig).decode("utf-8")
+
+
+def _rsa_verify_sha256(public_key_pem: str, message: bytes, signature_b64: str) -> bool:
+    hashes, serialization, padding, _ = _load_crypto()
+    pem = _normalize_pem_key(public_key_pem, "PUBLIC KEY")
+    if not pem or not signature_b64:
+        return False
+    try:
+        pub = serialization.load_pem_public_key(pem.encode("utf-8"))
+        pub.verify(base64.b64decode(signature_b64), message, padding.PKCS1v15(), hashes.SHA256())
+        return True
+    except Exception:
+        return False
+
+
+def _create_wechat_native_url(db: Session, out_trade_no: str, amount_yuan: float, description: str, notify_url: str) -> str:
+    mchid = _get_cfg_str(db, "wx_mchid")
+    appid = _get_cfg_str(db, "wx_appid")
+    serial_no = _get_cfg_str(db, "wx_serial_no")
+    private_key = _get_cfg_str(db, "wx_private_key")
+    if not (mchid and appid and serial_no and private_key):
+        raise HTTPException(status_code=400, detail="微信支付配置不完整，请联系管理员在「支付设置」中补全商户号、AppID、证书序列号和私钥")
+
+    url_path = "/v3/pay/transactions/native"
+    payload = {
+        "appid": appid,
+        "mchid": mchid,
+        "description": description[:120],
+        "out_trade_no": out_trade_no,
+        "notify_url": notify_url,
+        "amount": {
+            "total": int(round(amount_yuan * 100)),
+            "currency": "CNY",
+        },
+    }
+    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+    timestamp = str(int(time.time()))
+    nonce_str = secrets.token_hex(16)
+    sign_msg = f"POST\n{url_path}\n{timestamp}\n{nonce_str}\n{body}\n".encode("utf-8")
+    signature = _rsa_sign_sha256(private_key, sign_msg)
+    auth_header = (
+        f'WECHATPAY2-SHA256-RSA2048 mchid="{mchid}",'
+        f'nonce_str="{nonce_str}",'
+        f'signature="{signature}",'
+        f'timestamp="{timestamp}",'
+        f'serial_no="{serial_no}"'
+    )
+
+    req = urllib.request.Request(
+        f"https://api.mch.weixin.qq.com{url_path}",
+        data=body.encode("utf-8"),
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "Authorization": auth_header,
+            "User-Agent": "ordermanager-pay/1.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            resp_data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="ignore")
+        raise HTTPException(status_code=502, detail=f"微信下单失败（HTTP {e.code}）：{err_body[:240]}")
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"微信支付请求异常：{str(e)[:200]}")
+
+    code_url = (resp_data or {}).get("code_url") or ""
+    if not code_url:
+        raise HTTPException(status_code=502, detail="微信未返回支付二维码链接 (code_url)")
+    return code_url
+
+
+def _create_alipay_wap_url(db: Session, out_trade_no: str, amount_yuan: float, subject: str, notify_url: str, return_url: str = "") -> str:
+    app_id = _get_cfg_str(db, "alipay_app_id")
+    gateway = _get_cfg_str(db, "alipay_gateway", DEFAULT_ALIPAY_GATEWAY) or DEFAULT_ALIPAY_GATEWAY
+    private_key = _get_cfg_str(db, "alipay_private_key")
+    if not (app_id and private_key):
+        raise HTTPException(status_code=400, detail="支付宝配置不完整，请联系管理员在「支付设置」中补全 AppID 和应用私钥")
+
+    biz_content = {
+        "out_trade_no": out_trade_no,
+        "total_amount": f"{amount_yuan:.2f}",
+        "subject": subject[:120],
+        "product_code": "QUICK_WAP_WAY",
+    }
+    params: Dict[str, str] = {
+        "app_id": app_id,
+        "method": "alipay.trade.wap.pay",
+        "format": "JSON",
+        "charset": "utf-8",
+        "sign_type": "RSA2",
+        "timestamp": (datetime.utcnow() + timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S"),
+        "version": "1.0",
+        "notify_url": notify_url,
+        "biz_content": json.dumps(biz_content, separators=(",", ":"), ensure_ascii=False),
+    }
+    if return_url:
+        params["return_url"] = return_url
+
+    sign_content = "&".join(f"{k}={params[k]}" for k in sorted(params.keys()) if params[k] != "")
+    params["sign"] = _rsa_sign_sha256(private_key, sign_content.encode("utf-8"))
+    sep = "&" if "?" in gateway else "?"
+    return f"{gateway}{sep}{urlencode(params)}"
+
+
+def _settle_payment_order(db: Session, out_trade_no: str, trade_no: str = "", channel_label: str = "") -> Optional[PaymentOrder]:
+    po = db.query(PaymentOrder).filter_by(out_trade_no=out_trade_no).first()
+    if not po:
+        return None
+    if po.status == "paid":
+        return po
+    po.status = "paid"
+    po.trade_no = (trade_no or po.trade_no or "")[:128]
+    po.paid_at = datetime.utcnow()
+    account = db.query(User).filter_by(id=po.account_id).first()
+    if account:
+        account.balance = round((account.balance or 0.0) + round(float(po.amount or 0.0), 2), 2)
+        label = channel_label or ("微信支付" if po.channel == "wechat_native" else "支付宝")
+        db.add(
+            BalanceLog(
+                account_id=account.id,
+                change_amount=round(float(po.amount or 0.0), 2),
+                balance_after=account.balance,
+                reason=f"{label}在线充值 {po.out_trade_no}" + (f"（交易号 {po.trade_no}）" if po.trade_no else ""),
+            )
+        )
+    db.commit()
+    db.refresh(po)
+    return po
+
+
+def _serialize_payment_order(po: PaymentOrder, users_map: Optional[dict] = None) -> dict:
+    account_user = users_map.get(po.account_id) if users_map else None
+    return {
+        "id": po.id,
+        "out_trade_no": po.out_trade_no,
+        "account_id": po.account_id,
+        "account_name": _user_label(account_user),
+        "channel": po.channel,
+        "channel_label": "微信支付 Native" if po.channel == "wechat_native" else "支付宝手机网站",
+        "amount": round(float(po.amount or 0.0), 2),
+        "status": po.status,
+        "trade_no": po.trade_no or "",
+        "pay_url": po.pay_url or "",
+        "created_at": po.created_at.isoformat(),
+        "paid_at": po.paid_at.isoformat() if po.paid_at else "",
+    }
+
+
+@app.get("/api/admin/payment-config")
+def admin_get_payment_config(request: Request, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    base_url = _resolve_notify_base_url(db, request)
+    return {
+        "pay_notify_base_url": _get_cfg_str(db, "pay_notify_base_url", ""),
+        "effective_notify_base_url": base_url,
+        "wechat_notify_url": f"{base_url}/api/pay/notify/wechat",
+        "alipay_notify_url": f"{base_url}/api/pay/notify/alipay",
+        "wx_pay_enabled": _get_cfg_bool(db, "wx_pay_enabled", False),
+        "wx_mchid": _get_cfg_str(db, "wx_mchid", ""),
+        "wx_appid": _get_cfg_str(db, "wx_appid", ""),
+        "wx_serial_no": _get_cfg_str(db, "wx_serial_no", ""),
+        "wx_platform_serial_no": _get_cfg_str(db, "wx_platform_serial_no", ""),
+        "has_wx_apiv3_key": bool(_get_cfg_str(db, "wx_apiv3_key", "")),
+        "has_wx_private_key": bool(_get_cfg_str(db, "wx_private_key", "")),
+        "has_wx_platform_public_key": bool(_get_cfg_str(db, "wx_platform_public_key", "")),
+        "alipay_enabled": _get_cfg_bool(db, "alipay_enabled", False),
+        "alipay_app_id": _get_cfg_str(db, "alipay_app_id", ""),
+        "alipay_gateway": _get_cfg_str(db, "alipay_gateway", DEFAULT_ALIPAY_GATEWAY) or DEFAULT_ALIPAY_GATEWAY,
+        "has_alipay_private_key": bool(_get_cfg_str(db, "alipay_private_key", "")),
+        "has_alipay_public_key": bool(_get_cfg_str(db, "alipay_public_key", "")),
+    }
+
+
+@app.put("/api/admin/payment-config")
+def admin_update_payment_config(
+    req: AdminPaymentConfigReq,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    plain_fields = [
+        "pay_notify_base_url",
+        "wx_mchid",
+        "wx_appid",
+        "wx_serial_no",
+        "wx_platform_serial_no",
+        "alipay_app_id",
+        "alipay_gateway",
+    ]
+    for field in plain_fields:
+        val = getattr(req, field)
+        if val is not None:
+            cleaned = val.strip()
+            if field == "pay_notify_base_url":
+                cleaned = cleaned.rstrip("/")
+            desc = PAYMENT_CONFIG_KEYS[field][0]
+            set_system_config(db, field, cleaned, desc)
+
+    if req.wx_pay_enabled is not None:
+        set_system_config(db, "wx_pay_enabled", "true" if req.wx_pay_enabled else "false", PAYMENT_CONFIG_KEYS["wx_pay_enabled"][0])
+    if req.alipay_enabled is not None:
+        set_system_config(db, "alipay_enabled", "true" if req.alipay_enabled else "false", PAYMENT_CONFIG_KEYS["alipay_enabled"][0])
+
+    secret_fields = [
+        ("wx_apiv3_key", req.clear_wx_apiv3_key),
+        ("wx_private_key", req.clear_wx_private_key),
+        ("wx_platform_public_key", req.clear_wx_platform_public_key),
+        ("alipay_private_key", req.clear_alipay_private_key),
+        ("alipay_public_key", req.clear_alipay_public_key),
+    ]
+    for field, should_clear in secret_fields:
+        desc = PAYMENT_CONFIG_KEYS[field][0]
+        if should_clear:
+            set_system_config(db, field, "", desc)
+        else:
+            val = getattr(req, field)
+            if val is not None and val.strip():
+                cleaned = val.strip()
+                if field == "wx_apiv3_key" and len(cleaned.encode("utf-8")) != 32:
+                    raise HTTPException(status_code=400, detail="微信 APIv3 密钥长度必须为 32 字节")
+                set_system_config(db, field, cleaned, desc)
+
+    log_audit(db, admin, "更新支付设置", "更新微信支付 Native / 支付宝手机网站支付参数", request=request)
+    return admin_get_payment_config(request=request, admin=admin, db=db)
+
+
+@app.get("/api/payment/channels")
+def get_payment_channels(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    wx_ready = (
+        _get_cfg_bool(db, "wx_pay_enabled", False)
+        and bool(_get_cfg_str(db, "wx_mchid"))
+        and bool(_get_cfg_str(db, "wx_appid"))
+        and bool(_get_cfg_str(db, "wx_serial_no"))
+        and bool(_get_cfg_str(db, "wx_private_key"))
+    )
+    alipay_ready = (
+        _get_cfg_bool(db, "alipay_enabled", False)
+        and bool(_get_cfg_str(db, "alipay_app_id"))
+        and bool(_get_cfg_str(db, "alipay_private_key"))
+    )
+    return {
+        "wechat_native": wx_ready,
+        "alipay_wap": alipay_ready,
+    }
+
+
+@app.post("/api/payment/recharge")
+def create_payment_recharge(
+    req: PaymentRechargeReq,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    channel = (req.channel or "").strip()
+    if channel not in ("wechat_native", "alipay_wap"):
+        raise HTTPException(status_code=400, detail="不支持的支付渠道")
+    amount = round(float(req.amount), 2)
+    if amount < 0.01:
+        raise HTTPException(status_code=400, detail="充值金额必须大于 0")
+
+    base_url = _resolve_notify_base_url(db, request)
+    out_trade_no = f"RC{datetime.utcnow().strftime('%Y%m%d%H%M%S')}{secrets.randbelow(9000)+1000}"
+    subject = f"账户充值 {out_trade_no}"
+
+    if channel == "wechat_native":
+        if not _get_cfg_bool(db, "wx_pay_enabled", False):
+            raise HTTPException(status_code=400, detail="微信支付 Native 暂未启用")
+        pay_url = _create_wechat_native_url(
+            db,
+            out_trade_no=out_trade_no,
+            amount_yuan=amount,
+            description=subject,
+            notify_url=f"{base_url}/api/pay/notify/wechat",
+        )
+    else:
+        if not _get_cfg_bool(db, "alipay_enabled", False):
+            raise HTTPException(status_code=400, detail="支付宝手机网站支付暂未启用")
+        pay_url = _create_alipay_wap_url(
+            db,
+            out_trade_no=out_trade_no,
+            amount_yuan=amount,
+            subject=subject,
+            notify_url=f"{base_url}/api/pay/notify/alipay",
+            return_url=f"{base_url}/",
+        )
+
+    po = PaymentOrder(
+        out_trade_no=out_trade_no,
+        account_id=get_account_id(user),
+        created_by_id=user.id,
+        channel=channel,
+        amount=amount,
+        status="pending",
+        pay_url=pay_url,
+    )
+    db.add(po)
+    db.commit()
+    db.refresh(po)
+    log_audit(db, user, "发起在线充值", f"创建充值单 {out_trade_no}（{channel}，¥{amount:.2f}）", request=request)
+    return _serialize_payment_order(po, users_map=_build_users_map(db, {po.account_id}))
+
+
+@app.get("/api/payment/orders/{out_trade_no}")
+def get_payment_order_status(
+    out_trade_no: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    po = db.query(PaymentOrder).filter_by(out_trade_no=out_trade_no).first()
+    if not po:
+        raise HTTPException(status_code=404, detail="充值订单不存在")
+    if user.role != "admin" and po.account_id != get_account_id(user):
+        raise HTTPException(status_code=403, detail="无权查询该充值订单")
+    account = db.query(User).filter_by(id=po.account_id).first()
+    data = _serialize_payment_order(po, users_map=_build_users_map(db, {po.account_id}))
+    data["balance"] = round((account.balance if account else 0.0) or 0.0, 2)
+    return data
+
+
+@app.get("/api/admin/payment-orders")
+def admin_list_payment_orders(
+    page: Optional[int] = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=20),
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    items = db.query(PaymentOrder).order_by(PaymentOrder.created_at.desc(), PaymentOrder.id.desc()).all()
+    pg = paginate_list(items, page or 1, page_size)
+    users_map = _build_users_map(db, {po.account_id for po in pg["items"]})
+    pg["items"] = [_serialize_payment_order(po, users_map=users_map) for po in pg["items"]]
+    return pg
+
+
+@app.post("/api/pay/notify/wechat")
+async def wechat_pay_notify(request: Request, db: Session = Depends(get_db)):
+    raw_body = (await request.body()).decode("utf-8", errors="ignore")
+    apiv3_key = _get_cfg_str(db, "wx_apiv3_key")
+    if not apiv3_key or len(apiv3_key.encode("utf-8")) != 32:
+        return JSONResponse(status_code=500, content={"code": "FAIL", "message": "APIv3 key not configured"})
+
+    # 如已配置微信支付公钥/平台证书公钥，则强制校验签名
+    platform_pub_key = _get_cfg_str(db, "wx_platform_public_key")
+    if platform_pub_key:
+        wx_ts = request.headers.get("Wechatpay-Timestamp", "")
+        wx_nonce = request.headers.get("Wechatpay-Nonce", "")
+        wx_sig = request.headers.get("Wechatpay-Signature", "")
+        verify_msg = f"{wx_ts}\n{wx_nonce}\n{raw_body}\n".encode("utf-8")
+        if not _rsa_verify_sha256(platform_pub_key, verify_msg, wx_sig):
+            return JSONResponse(status_code=401, content={"code": "FAIL", "message": "Invalid signature"})
+
+    try:
+        body_json = json.loads(raw_body)
+        resource = body_json.get("resource") or {}
+        nonce = resource["nonce"].encode("utf-8")
+        ciphertext = base64.b64decode(resource["ciphertext"])
+        associated_data = (resource.get("associated_data") or "").encode("utf-8")
+        _, _, _, AESGCM = _load_crypto()
+        aesgcm = AESGCM(apiv3_key.encode("utf-8"))
+        decrypted = aesgcm.decrypt(nonce, ciphertext, associated_data).decode("utf-8")
+        tx = json.loads(decrypted)
+    except Exception:
+        return JSONResponse(status_code=400, content={"code": "FAIL", "message": "Decrypt failed"})
+
+    if tx.get("trade_state") == "SUCCESS":
+        out_trade_no = tx.get("out_trade_no", "")
+        transaction_id = tx.get("transaction_id", "")
+        _settle_payment_order(db, out_trade_no=out_trade_no, trade_no=transaction_id, channel_label="微信支付")
+
+    return {"code": "SUCCESS", "message": "成功"}
+
+
+@app.post("/api/pay/notify/alipay")
+async def alipay_pay_notify(request: Request, db: Session = Depends(get_db)):
+    form = await request.form()
+    params = {k: str(v) for k, v in form.items()}
+    sign = params.pop("sign", "")
+    params.pop("sign_type", None)
+
+    alipay_pub_key = _get_cfg_str(db, "alipay_public_key")
+    if not alipay_pub_key:
+        return PlainTextResponse("failure", status_code=500)
+
+    sign_content = "&".join(f"{k}={params[k]}" for k in sorted(params.keys()) if params[k] != "")
+    if not _rsa_verify_sha256(alipay_pub_key, sign_content.encode("utf-8"), sign):
+        return PlainTextResponse("failure", status_code=401)
+
+    trade_status = params.get("trade_status", "")
+    if trade_status in ("TRADE_SUCCESS", "TRADE_FINISHED"):
+        out_trade_no = params.get("out_trade_no", "")
+        trade_no = params.get("trade_no", "")
+        _settle_payment_order(db, out_trade_no=out_trade_no, trade_no=trade_no, channel_label="支付宝")
+
+    return PlainTextResponse("success")
 
 
 # ==================== 前端兜底路由（必须放在最后） ====================
